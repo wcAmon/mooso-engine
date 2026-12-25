@@ -31,7 +31,11 @@ struct GameDef {
     Json pack;
     std::string title, mode;
     SimDef sim;
-    struct Arch { int character = -1, motion = -1; f32 weaponReach = 0; Vec3 trail{1, 1, 1}; bool trailOn = true; };
+    struct Arch { int character = -1, motion = -1; f32 weaponReach = 0; Vec3 trail{1, 1, 1}; bool trailOn = true; std::string label, role, tip; };
+    struct ProjLook { int look = 0; f32 size = 1, tilt = 0; Vec3 color{9, 8, 6}; };      // 飛行物的外觀（規則不看這個）
+    std::vector<ProjLook> proj;
+    std::vector<int> heroes;          // 可以選的原型
+    bool jumpSprint = false;          // 操作：移動中按住跳躍鍵＝衝刺，點一下才是跳
     std::vector<Arch> arch;
     std::vector<Character> characters;
     std::vector<std::string> characterNames;
@@ -79,6 +83,9 @@ struct Game {
     void frame(f32 dt, const PadState& pad, int w, int h, GLuint target = 0);
     void applySnapshot(const Snapshot& s);
     void restart();
+    void setHero(int k);          // 換成 def.heroes 的第 k 位（開場選角，或玩到一半換人）
+    int hero() const;             // 現在是第幾位
+    f32 jumpHeld = -1; bool jumpDash = false;      // 「按住跳躍鍵＝衝刺」的計時
 
     // ---- 內部 ----
     struct View {
@@ -92,7 +99,7 @@ struct Game {
         Vec3 muzzle; bool hasMuzzle = false;
     };
     std::unordered_map<u16, View> views;
-    struct Spark { Vec3 p, v; f32 life, max, size; Vec3 color; int shape; f32 grow = 0, gravity = 9; };
+    struct Spark { Vec3 p, v; f32 life, max, size; Vec3 color; int shape; f32 grow = 0, gravity = 9; bool flat = false; };
     std::vector<Spark> sparks;
     struct Tracer { Vec3 a, b; f32 life; Vec3 color; };
     std::vector<Tracer> tracers;

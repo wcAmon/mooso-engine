@@ -58,6 +58,9 @@ WEXPORT(mooso_info) const char* mooso_info() {
     j.set("shooter", shooter); j.set("objective", d.sim.objective); j.set("goal", d.sim.goal); j.set("timeLimit", (f64)d.sim.timeLimit);
     j.set("tickRate", d.sim.tickRate); j.set("streaming", g_game->world.streaming); j.set("remote", g_game->remote);
     j.set("playerArch", d.playerArch);
+    Json hs = Json::arr();          // 可以選的角色（名字對得上遊戲包的 archetypes）
+    for (int h : d.heroes) hs.push(Json(d.sim.arch[h].name));
+    j.set("heroes", hs); j.set("hero", g_game->hero()); j.set("jumpSprint", d.jumpSprint); j.set("revive", d.sim.revive);
     g_info = j.dump();
     return g_info.c_str();
 }
@@ -85,7 +88,7 @@ WEXPORT(mooso_frame) void mooso_frame(f32 dt, int w, int h) {
 WEXPORT(mooso_hud) const f32* mooso_hud() { return g_hud; }
 WEXPORT(mooso_sfx) const f32* mooso_sfx() { return g_sfx.data(); }       // [幾個, (種類, x, y, z, 強度)…]，位置相對聽者
 WEXPORT(mooso_stats) const f32* mooso_stats() { return g_stats; }
-// 設定：0 畫質級數、1 自動操作、2 重新開始、3 鏡頭朝向（度）、4–6 飛越測試（速度、方向、離地高度）
+// 設定：0 畫質級數、1 自動操作、2 重新開始、3 鏡頭朝向（度）、4–6 飛越測試（速度、方向、離地高度）、7 換角色
 WEXPORT(mooso_set) void mooso_set(int key, f32 v) {
     if (!g_game) return;
     switch (key) {
@@ -96,6 +99,7 @@ WEXPORT(mooso_set) void mooso_set(int key, f32 v) {
     case 4: g_game->flySpeed = v; break;          // 飛越測試的速度（m/s，0＝關）
     case 5: g_game->flyYaw = v * DEG; break;
     case 6: g_game->flyAbove = v; break;
+    case 7: g_game->setHero((int)v); break;       // 換成第幾位可以選的角色（從 0 算）
     }
 }
 // 串流世界：mooso.js 抓到一塊節點資料後交進來（len<0＝抓不到，稍後會再要一次）

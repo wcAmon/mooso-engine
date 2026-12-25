@@ -2,7 +2,7 @@
 
 ## 用這個引擎做遊戲
 
-1. `build/mooso describe` 看總覽，再看需要的主題（pack、character、motion、world、deploy、verify）。
+1. `build/mooso describe` 看總覽；第一次用先讀 `tutorial`，要改引擎先讀 `principles`；其餘主題：pack、character、motion、world、deploy、verify。
 2. `build/mooso new <資料夾> --template action|shooter`，然後只改那個 `game.json`。
 3. 每次改完：`build/mooso check game.json`。有警告就先處理。
 4. 看得到才算數：人物用 `character`、招式用 `motion`、地圖用 `shot --top`、整場用 `run --bot --out`。把輸出的 PNG 打開來看。

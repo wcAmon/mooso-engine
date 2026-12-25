@@ -57,6 +57,15 @@ int Sim::addPlayer(int arch, f64 x, f64 z, f32 yaw) {
     players.push_back(s);
     return (int)players.size() - 1;
 }
+void Sim::setPlayerArch(int k, int arch) {
+    if (k < 0 || k >= (int)players.size() || players[k] < 0 || arch < 0 || arch >= (int)def->arch.size()) return;
+    Ent& e = ents[players[k]];
+    const SimArch& a = def->arch[arch];
+    if (e.held != 0xffff) { if (Ent* h = byId(e.held)) { h->heldBy = 0xffff; } e.held = 0xffff; }
+    e.arch = (u8)arch; e.team = a.team; e.hp = a.hp; e.qn = 0; e.buffer = 0; e.chain = 0; e.kx = e.kz = 0;
+    e.ammo = a.weapons.empty() ? 0 : (i16)a.weapons[0].mag;
+    setState(e, e.grounded ? S_IDLE : S_JUMP); setClip(e, e.grounded ? CL_IDLE : CL_FALL);
+}
 void Sim::removePlayer(int k) {
     if (k < 0 || k >= (int)players.size() || players[k] < 0) return;
     ents[players[k]].used = false;
@@ -225,7 +234,7 @@ void Sim::setState(Ent& e, u8 s) { e.state = s; e.stateT = 0; if (s != S_ATTACK)
 void Sim::startMove(Ent& e, int mv) {
     if (mv < 0 || mv >= (int)def->moves.size()) return;
     setState(e, S_ATTACK);
-    e.move = (i16)mv; e.moveT = 0; e.hitDone = 0; e.fireDone = 0; e.serial++;
+    e.move = (i16)mv; e.moveT = 0; e.hitDone = 0; e.fireDone = 0; e.emitDone = 0; e.serial++;
     e.ax = e.x; e.az = e.z; e.ayaw = e.yaw; e.ox = 0; e.oz = 0;
     e.clip = (u16)mmax(def->moves[mv].clip, 0); e.clipT = 0; e.clipSeq++;
     e.speed = 0;
@@ -251,8 +260,10 @@ void Sim::physics(Ent& e, f32 wantX, f32 wantZ) {
 }
 
 void Sim::applyHit(Ent& a, Ent& t, const SimHit& h, f32 dx, f32 dz) {
-    if (!t.used || t.state == S_DEAD || t.invuln > 0) return;
+    if (!t.used || t.state == S_DEAD || t.state == S_HELD || t.invuln > 0) return;
+    if (t.player && def->revive && t.hp <= 0) return;      // 已經倒下，等起身
     const SimArch& ta = def->arch[t.arch];
+    t.hurtT = 0;
     f32 l = msqrt(dx * dx + dz * dz);
     if (l < 1e-4f) { dx = msin(a.yaw); dz = -mcos(a.yaw); } else { dx /= l; dz /= l; }
     if (h.flags & HF_PULL) { dx = -dx; dz = -dz; }
@@ -274,8 +285,10 @@ void Sim::applyHit(Ent& a, Ent& t, const SimHit& h, f32 dx, f32 dz) {
             }
         }
     }
-    bool armored = t.state == S_ATTACK && t.move >= 0 && def->moves[t.move].armor > 0 && !(h.flags & (HF_LAUNCH | HF_KNOCKDOWN));
-    if (t.state != S_GUARD_BREAK || t.hp > 0) { t.hp -= h.damage; }
+    f32 arm = t.state == S_ATTACK && t.move >= 0 ? def->moves[t.move].armor : 0;
+    bool firm = arm >= 2;                                  // 蓄力技：完全打不斷，傷害減半
+    bool armored = firm || (arm > 0 && !(h.flags & (HF_LAUNCH | HF_KNOCKDOWN | HF_HEAVY)));
+    if (t.state != S_GUARD_BREAK || t.hp > 0) { t.hp -= h.damage * (firm ? 0.5f : 1.0f); }
     t.flash = 1;
     ev(EV_HIT, a.id, t.id, t.x - dx * 0.3f, t.y + ta.height * 0.6f, t.z - dz * 0.3f, h.damage);
     if (a.player) { combo++; comboT = 3; }
@@ -284,11 +297,18 @@ void Sim::applyHit(Ent& a, Ent& t, const SimHit& h, f32 dx, f32 dz) {
         t.hp = 0;
         if (a.player || a.team != t.team) { if (!t.player) kills += 1; }
         ev(EV_KO, a.id, t.id, t.x, t.y + 1, t.z, (f32)ta.score);
+        if (t.held != 0xffff) { if (Ent* hd = byId(t.held)) hd->heldBy = 0xffff; t.held = 0xffff; }
     }
+    if (dead && t.player && def->revive) {                 // 不會輸的模式：倒地，過一下自己起身
+        setState(t, S_AIR); setClip(t, CL_KNOCKDOWN); t.grounded = false; t.vy = 2.5f; t.kx = dx * mmin(h.knock, 4.0f); t.kz = dz * mmin(h.knock, 4.0f);
+        return;
+    }
+    if (firm && !dead) return;
     if ((h.flags & (HF_LAUNCH | HF_KNOCKDOWN)) || h.launch > 0 || (dead && h.knock > 3.5f) || t.state == S_AIR || !t.grounded) {
         setState(t, S_AIR); setClip(t, CL_AIR_HIT);
         t.grounded = false;
         t.vy = mmax(h.launch, (h.flags & HF_KNOCKDOWN) ? 3.0f : (dead ? 4.0f : 2.2f)) / mmax(ta.mass, 0.3f);
+        if ((h.flags & HF_KNOCKDOWN) && h.launch <= 0 && t.y > groundAt(t.x, t.z) + 0.6f) t.vy = -16;      // 在半空中被往下砸
         t.kx = dx * h.knock / ta.mass; t.kz = dz * h.knock / ta.mass;
         t.ai = dead ? 255 : t.ai;
     } else if (dead) {
@@ -338,7 +358,10 @@ void Sim::fireShot(Ent& e, int proj, Vec3 from, Vec3 dir) {
                 applyHit(e, *hitE, h, d.x, d.z);
             } else if (world) ev(EV_IMPACT, e.id, 0, e.x + end.x, end.y, e.z + end.z, rh.n.y);
         } else {
-            Shot s; s.used = true; s.type = (u8)proj; s.team = e.team; s.owner = e.id; s.x = fx; s.y = fy; s.z = fz; s.vx = d.x * p.speed; s.vy = d.y * p.speed; s.vz = d.z * p.speed; s.life = p.life; s.pierce = (i8)p.pierce; s.id = nextShot++;
+            Shot s; s.used = true; s.type = (u8)proj; s.team = e.team; s.owner = e.id; s.x = fx; s.y = fy; s.z = fz; s.vx = d.x * p.speed; s.vy = d.y * p.speed; s.vz = d.z * p.speed; s.life = p.life; s.pierce = (i8)mmin(p.pierce, 120); s.id = nextShot++;
+            s.sx = fx; s.sz = fz; { f32 hl = msqrt(d.x * d.x + d.z * d.z); s.dx = hl > 1e-4f ? d.x / hl : msin(e.yaw); s.dz = hl > 1e-4f ? d.z / hl : -mcos(e.yaw); }
+            if (p.ground || p.height >= 0) s.y = groundAt(fx, fz) + mmax(p.height, 0.05f);
+            if (p.ground) { s.vx = s.dx * p.speed; s.vz = s.dz * p.speed; s.vy = 0; }
             bool put = false;
             for (auto& q : shots) if (!q.used) { q = s; put = true; break; }
             if (!put) shots.push_back(s);
@@ -348,42 +371,115 @@ void Sim::fireShot(Ent& e, int proj, Vec3 from, Vec3 dir) {
     }
 }
 
+void Sim::blast(u16 owner, u8 team, f64 x, f32 y, f64 z, f32 r, const SimHit& h, f32 scareP) {
+    Ent* o = byId(owner);
+    Ent dummy; dummy.team = team; dummy.id = owner;
+    Ent& from = o ? *o : dummy;
+    ev(EV_BURST, owner, 0, x, y, z, r);
+    nearby(x, z, r + 1.0f, [&](Ent& t) {
+        if (t.team == team || t.state == S_DEAD) return;
+        f32 dx = (f32)(t.x - x), dz = (f32)(t.z - z), d = msqrt(dx * dx + dz * dz);
+        if (d - def->arch[t.arch].radius > r || mabs(t.y - y) > 3.2f) return;
+        if (h.damage > 0) applyHit(from, t, h, d > 0.05f ? dx : msin(from.yaw), d > 0.05f ? dz : -mcos(from.yaw));
+    });
+    if (scareP > 0) nearby(x, z, 13, [&](Ent& t) {            // 大爆炸：附近膽小的敵兵會逃
+        if (t.team == team || t.player || t.state == S_DEAD || t.state == S_AIR || t.state == S_DOWN || t.state == S_HELD) return;
+        const SimArch& ta = def->arch[t.arch];
+        if (ta.scare > 0 && t.ai != AI_FLEE && rng.chance(ta.scare * scareP)) { t.ai = AI_FLEE; t.aiT = rng.range(2.4f, 4.2f); }
+    });
+}
+void Sim::endShot(Shot& s, bool hitSomething) {
+    const SimProj& p = def->proj[s.type];
+    if (p.blastR > 0) {
+        SimHit h; h.damage = p.blastDamage; h.knock = p.blastKnock; h.launch = p.blastLaunch; h.flags = p.blastFlags;
+        if (h.launch > 0) h.flags |= HF_LAUNCH;
+        blast(s.owner, s.team, s.x, groundAt(s.x, s.z), s.z, p.blastR, h, p.blastR > 5 ? 1.0f : 0.0f);
+    } else if (hitSomething) ev(EV_IMPACT, s.owner, 1, s.x, s.y, s.z, 1);
+    s.used = false;
+}
 void Sim::stepShots() {
+    struct Cand { Ent* e; f32 t; };
     for (auto& s : shots) {
         if (!s.used) continue;
         const SimProj& p = def->proj[s.type];
-        s.vy -= p.gravity * dt;
-        Vec3 step(s.vx * dt, s.vy * dt, s.vz * dt);
+        Ent* owner = byId(s.owner);
+        Ent dummy; dummy.team = s.team; dummy.id = s.owner; dummy.yaw = yawOf(s.dx, s.dz);
+        Ent& from = owner ? *owner : dummy;
+        SimHit h; h.damage = p.damage; h.knock = p.knock; h.launch = p.launch; h.flags = p.flags;
+        if (h.launch > 0) h.flags |= HF_LAUNCH;
+        s.age += dt; s.life -= dt;
+        if (p.rehit > 0) { s.rehitT += dt; if (s.rehitT >= p.rehit) { s.rehitT = 0; s.nHit = 0; } }
+        // 留在原地的區域（箭雨）
+        if (p.interval > 0 && p.speed <= 0) {
+            s.tickT -= dt;
+            if (s.tickT <= 0) {
+                s.tickT += p.interval;
+                nearby(s.x, s.z, p.radius + 1.0f, [&](Ent& t) {
+                    if (t.team == s.team || t.state == S_DEAD) return;
+                    f32 dx = (f32)(t.x - s.x), dz = (f32)(t.z - s.z);
+                    if (dx * dx + dz * dz > p.radius * p.radius) return;
+                    applyHit(from, t, h, dx, dz);
+                });
+            }
+            if (s.life <= 0) endShot(s, false);
+            continue;
+        }
+        // 這一步要走到哪
+        f64 nx = s.x, nz = s.z; f32 ny = s.y;
+        bool free = p.path == 0;
+        if (p.path == 1 || p.path == 2) {
+            if (!owner) { s.used = false; continue; }
+            f32 u = mclamp(s.age / mmax(p.life, 1e-3f), 0.0f, 1.0f);
+            if (p.path == 1) {              // 繞著主人轉
+                f32 ang = yawOf(s.dx, s.dz) + u * p.turns * TAU, r = p.far * msmooth(0.0f, 0.18f, u) * (1 - msmooth(0.84f, 1.0f, u));
+                nx = owner->x + msin(ang) * r; nz = owner->z - mcos(ang) * r;
+            } else {                        // 飛出去再回來
+                f32 r = p.far * msin(u * PI);
+                nx = owner->x + s.dx * r; nz = owner->z + s.dz * r;
+            }
+            ny = groundAt(nx, nz) + (p.height >= 0 ? p.height : 1.1f);
+        } else {
+            s.vy -= p.gravity * dt;
+            nx = s.x + s.vx * dt; nz = s.z + s.vz * dt; ny = s.y + s.vy * dt;
+            if (p.ground) ny = groundAt(nx, nz) + mmax(p.height, 0.05f);
+        }
+        Vec3 step((f32)(nx - s.x), ny - s.y, (f32)(nz - s.z));
         f32 l = len(step);
-        Vec3 d = l > 1e-6f ? step * (1 / l) : Vec3(0, -1, 0);
+        Vec3 d = l > 1e-6f ? step * (1 / l) : Vec3(s.dx, 0, s.dz);
         RayHit rh;
-        f32 best = l; bool world = solids && solids->raycast(s.x, s.y, s.z, d, l, rh);
-        if (world) best = rh.t;
-        Ent* hitE = nullptr;
-        nearby(s.x + step.x * 0.5f, s.z + step.z * 0.5f, l * 0.5f + 1.5f, [&](Ent& t) {
-            if (t.team == s.team || t.state == S_DEAD || t.invuln > 0) return;
+        f32 best = l; bool world = false;
+        if (free && solids && l > 1e-5f) {
+            if (p.ground) { Vec3 hd = norm(Vec3(d.x, 0, d.z)); world = solids->raycast(s.x, s.y + 0.7f, s.z, hd, l, rh); }
+            else world = solids->raycast(s.x, s.y, s.z, d, l, rh);
+            if (world) best = rh.t;
+        }
+        Cand cand[24]; int nc = 0;
+        nearby(s.x + step.x * 0.5f, s.z + step.z * 0.5f, l * 0.5f + p.radius + 1.5f, [&](Ent& t) {
+            if (t.team == s.team || t.state == S_DEAD || t.state == S_HELD || t.invuln > 0 || nc >= 24) return;
+            for (int k = 0; k < s.nHit; k++) if (s.hit[k] == t.id) return;
             const SimArch& ta = def->arch[t.arch];
             f32 ox = (f32)(t.x - s.x), oz = (f32)(t.z - s.z);
             f32 tt = mclamp(ox * d.x + oz * d.z, 0.0f, best);
             f32 px = d.x * tt - ox, pz = d.z * tt - oz, rr = ta.radius + p.radius;
             if (px * px + pz * pz > rr * rr) return;
-            f32 hy = s.y + d.y * tt;
-            if (hy < t.y - p.radius || hy > t.y + ta.height + p.radius) return;
-            if (tt <= best) { best = tt; hitE = &t; }
+            f32 hy = s.y + d.y * tt, top = t.y + (t.state == S_DOWN ? 0.5f : ta.height);
+            if (hy < t.y - p.radius - p.tall || hy > top + p.radius + p.tall) return;
+            cand[nc++] = {&t, tt};
         });
-        if (hitE) {
-            Ent* owner = byId(s.owner);
-            Ent dummy; dummy.team = s.team; dummy.yaw = yawOf(d.x, d.z);
-            SimHit h; h.damage = p.damage; h.knock = p.knock; h.launch = p.launch; h.flags = p.flags;
-            applyHit(owner ? *owner : dummy, *hitE, h, d.x, d.z);
-            if (s.pierce-- <= 0) { s.used = false; continue; }
-        } else if (world) {
-            ev(EV_IMPACT, s.owner, 1, s.x + d.x * best, s.y + d.y * best, s.z + d.z * best, rh.n.y);
-            s.used = false; continue;
+        std::sort(cand, cand + nc, [](const Cand& a, const Cand& b) { return a.t < b.t || (a.t == b.t && a.e->id < b.e->id); });
+        bool spent = false;
+        for (int i = 0; i < nc && !spent; i++) {
+            if (s.nHit < 24) s.hit[s.nHit++] = cand[i].e->id;
+            f32 hx = free ? d.x : (f32)(cand[i].e->x - (owner ? owner->x : s.x)), hz = free ? d.z : (f32)(cand[i].e->z - (owner ? owner->z : s.z));
+            applyHit(from, *cand[i].e, h, hx, hz);
+            if (s.pierce-- <= 0) { s.x += d.x * cand[i].t; s.y += d.y * cand[i].t; s.z += d.z * cand[i].t; spent = true; }
         }
-        s.x += step.x; s.y += step.y; s.z += step.z;
-        s.life -= dt;
-        if (s.life <= 0 || s.y < groundAt(s.x, s.z) - 0.2f) { if (s.life > 0) ev(EV_IMPACT, s.owner, 1, s.x, s.y, s.z, 1); s.used = false; }
+        if (spent) { endShot(s, false); continue; }
+        if (world) { s.x += d.x * best; s.y += d.y * best; s.z += d.z * best; ev(EV_IMPACT, s.owner, 1, s.x, s.y, s.z, rh.n.y); endShot(s, false); continue; }
+        s.x = nx; s.y = ny; s.z = nz;
+        if (!free) { s.vx = step.x / dt; s.vy = step.y / dt; s.vz = step.z / dt; }      // 畫面要知道它往哪飛
+        if (s.life <= 0) { endShot(s, false); continue; }
+        if (free && !p.ground && s.y < groundAt(s.x, s.z) - 0.05f) { s.y = groundAt(s.x, s.z); endShot(s, true); }
     }
 }
 
@@ -392,22 +488,85 @@ void Sim::stepMove(Ent& e) {
     const SimArch& a = def->arch[e.arch];
     f32 t0 = e.moveT, t1 = e.moveT + dt;
     e.moveT = t1; e.clipT = t1;
-    // 根運動
+    if (t1 >= m.safe0 && t0 < m.safe1) e.invuln = mmax(e.invuln, dt * 1.5f);
+    if (e.held != 0xffff) e.invuln = mmax(e.invuln, dt * 1.5f);
     int n = (int)m.root.size() / 4;
-    f32 want[2] = {0, 0};
-    if (n > 1) {
-        f32 f = mmin(t1 * def->tickRate, (f32)(n - 1));
+    auto rootAt = [&](f32 t, f32* o) {            // o：世界座標的位移 x、z、高度、轉向
+        f32 f = mclamp(t * def->tickRate, 0.0f, (f32)(n - 1));
         int i = mmin((int)f, n - 2); f32 u = f - i;
         const f32* r0 = &m.root[(size_t)i * 4]; const f32* r1 = r0 + 4;
-        f32 fwd = r0[0] + (r1[0] - r0[0]) * u, side = r0[1] + (r1[1] - r0[1]) * u, up = r0[2] + (r1[2] - r0[2]) * u, yw = r0[3] + (r1[3] - r0[3]) * u;
+        f32 fwd = r0[0] + (r1[0] - r0[0]) * u, side = r0[1] + (r1[1] - r0[1]) * u;
         f32 c = mcos(e.ayaw), s = msin(e.ayaw);
-        f32 wx = side * c + fwd * s, wz = side * s - fwd * c;       // 前 = (sin, -cos)，右 = (cos, sin)
-        want[0] = (wx - e.ox) / dt; want[1] = (wz - e.oz) / dt;
-        e.ox = wx; e.oz = wz;
-        e.yaw = e.ayaw + yw;
-        if (up > 0.01f) { f32 h = groundAt(e.x, e.z); e.y = mmax(e.y, h + up); e.vy = 0; if (up > 0.3f) e.grounded = false; }      // 小跳步還算在地上
+        o[0] = side * c + fwd * s; o[1] = side * s - fwd * c;       // 前 = (sin, -cos)，右 = (cos, sin)
+        o[2] = r0[2] + (r1[2] - r0[2]) * u; o[3] = r0[3] + (r1[3] - r0[3]) * u;
+    };
+    // 閃到目標背後
+    if (m.warpT >= 0 && t0 < m.warpT && t1 >= m.warpT) {
+        Ent* best = nullptr; f32 bs = 1e9f;
+        nearby(e.x, e.z, m.warpReach, [&](Ent& t) {
+            if (t.team == e.team || t.state == S_DEAD || t.state == S_DOWN || t.state == S_AIR || t.state == S_HELD) return;
+            f32 dx = (f32)(t.x - e.x), dz = (f32)(t.z - e.z), d = msqrt(dx * dx + dz * dz), ang = mabs(mwrapPi(yawOf(dx, dz) - e.yaw));
+            if (d > m.warpReach || ang > m.warpCone) return;
+            f32 sc = d + ang * 1.6f + t.id * 1e-4f;
+            if (sc < bs) { bs = sc; best = &t; }
+        });
+        f32 yw = 0;
+        if (n > 1) { f32 o[4]; rootAt(t0, o); yw = o[3]; }
+        f64 fx = e.x, fz = e.z;
+        if (best) { e.x = best->x - msin(best->yaw) * m.warpGap; e.z = best->z + mcos(best->yaw) * m.warpGap; e.yaw = best->yaw; }
+        else { e.x += msin(e.yaw) * m.warpFar; e.z -= mcos(e.yaw) * m.warpFar; }
+        if (solids) solids->collide(e.x, e.z, e.y, a.height, a.radius);
+        e.ayaw = e.yaw - yw;
+        if (n > 1) { f32 o[4]; rootAt(t0, o); e.ox = o[0]; e.oz = o[1]; }
+        SimEvent se; se.type = EV_WARP; se.a = e.id; se.b = best ? best->id : 0; se.x = (f32)(fx - originX); se.y = e.y + a.height * 0.5f; se.z = (f32)(fz - originZ);
+        se.x2 = (f32)(e.x - originX); se.y2 = se.y; se.z2 = (f32)(e.z - originZ); events.push_back(se);
+    }
+    // 根運動
+    f32 want[2] = {0, 0};
+    if (n > 1) {
+        f32 o[4]; rootAt(t1, o);
+        want[0] = (o[0] - e.ox) / dt; want[1] = (o[1] - e.oz) / dt;
+        e.ox = o[0]; e.oz = o[1];
+        e.yaw = e.ayaw + o[3];
+        if (o[2] > 0.01f) { f32 h = groundAt(e.x, e.z); e.y = mmax(e.y, h + o[2]); e.vy = 0; if (o[2] > 0.3f) e.grounded = false; }      // 小跳步還算在地上
     }
     physics(e, want[0], want[1]);
+    f32 fx = msin(e.yaw), fz = -mcos(e.yaw);
+    // 抓摔
+    if (m.grab0 >= 0) {
+        if (e.held == 0xffff && t1 >= m.grab0 && t0 <= m.grab1) {
+            Ent* best = nullptr; f32 bs = 1e9f;
+            nearby(e.x, e.z, m.grabReach + 1.0f, [&](Ent& t) {
+                if (t.team == e.team || t.state == S_DEAD || t.state == S_DOWN || t.state == S_AIR || t.state == S_HELD || t.state == S_GETUP || !t.grounded) return;
+                f32 dx = (f32)(t.x - e.x), dz = (f32)(t.z - e.z), d = msqrt(dx * dx + dz * dz);
+                if (d - def->arch[t.arch].radius > m.grabReach || (d > 0.8f && mabs(mwrapPi(yawOf(dx, dz) - e.yaw)) > 1.0f)) return;
+                f32 sc = d + t.id * 1e-4f;
+                if (sc < bs) { bs = sc; best = &t; }
+            });
+            if (best) {
+                e.held = best->id; best->heldBy = e.id;
+                if (best->state == S_ATTACK || best->ai == AI_CHASE) best->ai = AI_CIRCLE;
+                setState(*best, S_HELD); setClip(*best, CL_AIR_HIT); best->kx = best->kz = 0;
+                ev(EV_GRAB, e.id, best->id, best->x, best->y + 1.2f, best->z);
+            }
+        }
+        Ent* hd = e.held != 0xffff ? byId(e.held) : nullptr;
+        if (hd && hd->state == S_HELD) {
+            f32 u = mclamp((t1 - m.grab0) / mmax(m.grabSlam - m.grab0, 0.05f), 0.0f, 1.0f);
+            f32 lift = u < 0.7f ? msmooth(0.0f, 0.45f, u) : 1 - msmooth(0.7f, 1.0f, u);
+            hd->x = e.x + fx * 0.85f; hd->z = e.z + fz * 0.85f; hd->y = groundAt(hd->x, hd->z) + lift * a.height * 0.62f; hd->yaw = e.yaw + PI; hd->vy = 0; hd->grounded = false;
+            if (t1 >= m.grabSlam) {
+                const SimArch& ta = def->arch[hd->arch];
+                { SimHit nh; nh.damage = m.grabNear; nh.knock = 4.5f; nh.flags = HF_HEAVY; blast(e.id, e.team, hd->x, groundAt(hd->x, hd->z), hd->z, m.grabRadius, nh, 0.5f); }      // 波及周圍（手上這個人還抓著，不算）
+                e.held = 0xffff; hd->heldBy = 0xffff; e.invuln = mmax(e.invuln, 0.45f);
+                hd->hp -= m.grabDamage; hd->flash = 1; hd->y = groundAt(hd->x, hd->z); hd->grounded = true;
+                ev(EV_HIT, e.id, hd->id, hd->x, hd->y + 0.4f, hd->z, m.grabDamage);
+                if (e.player) { combo++; comboT = 3; }
+                if (hd->hp <= 0) { hd->hp = 0; if (!hd->player) kills++; ev(EV_KO, e.id, hd->id, hd->x, hd->y + 1, hd->z, (f32)ta.score); setState(*hd, S_DEAD); setClip(*hd, CL_DOWN); hd->stateT = 0.6f; }
+                else { setState(*hd, S_DOWN); setClip(*hd, CL_DOWN); }
+            }
+        } else if (e.held != 0xffff) e.held = 0xffff;
+    }
     // 命中
     for (size_t hi = 0; hi < m.hits.size() && hi < 32; hi++) {
         const SimHit& h = m.hits[hi];
@@ -419,16 +578,32 @@ void Sim::stepMove(Ent& e) {
             fireShot(e, h.proj, Vec3(msin(ay) * 0.6f, e.y + a.height * 0.62f, -mcos(ay) * 0.6f), Vec3(msin(ay), 0, -mcos(ay)));
             continue;
         }
+        if (h.burst > 0) {                         // 圓形炸開：一次
+            if (e.hitDone & (1u << hi)) continue;
+            e.hitDone |= 1u << hi;
+            blast(e.id, e.team, e.x + fx * h.fwd, groundAt(e.x, e.z), e.z + fz * h.fwd, h.burst, h, h.burst > 6 ? 1.0f : 0.0f);
+            continue;
+        }
         f32 facing = e.yaw + h.az * DEG, half = h.arc * 0.5f * DEG;
-        nearby(e.x, e.z, h.reach + 1.5f, [&](Ent& t) {
+        f32 px = (f32)(e.x - e.ax), pz = (f32)(e.z - e.az), pl2 = px * px + pz * pz;
+        nearby(h.path > 0 ? (e.x + e.ax) * 0.5 : e.x, h.path > 0 ? (e.z + e.az) * 0.5 : e.z, h.path > 0 ? msqrt(pl2) * 0.5f + h.path + 1.5f : h.reach + 1.5f, [&](Ent& t) {
             if (&t == &e || t.team == e.team || t.state == S_DEAD) return;
             for (int k = 0; k < 4; k++) if (t.lastSerialFrom[k] == e.id && t.lastSerial[k] == e.serial && t.lastHit[k] == hi) return;
             f32 dx = (f32)(t.x - e.x), dz = (f32)(t.z - e.z), d = msqrt(dx * dx + dz * dz);
             const SimArch& ta = def->arch[t.arch];
-            if (d - ta.radius > h.reach || mabs(t.y - e.y) > 2.6f) return;
-            if (d > 0.9f && h.arc < 359 && mabs(mwrapPi(yawOf(dx, dz) - facing)) > half) return;
+            if (mabs(t.y - e.y) > 2.6f) return;
+            f32 hdx = dx, hdz = dz;
+            if (h.path > 0) {                      // 衝過去的路上
+                f32 ex = (f32)(t.x - e.ax), ez = (f32)(t.z - e.az), u = pl2 > 1e-5f ? mclamp((ex * px + ez * pz) / pl2, 0.0f, 1.0f) : 0.0f, rx = ex - px * u, rz = ez - pz * u;
+                if (rx * rx + rz * rz > (h.path + ta.radius) * (h.path + ta.radius)) return;
+                f32 sd = rx * fz - rz * fx >= 0 ? 1.0f : -1.0f;       // 往路線的兩旁推開
+                hdx = fx * 0.6f - fz * sd; hdz = fz * 0.6f + fx * sd;
+            } else {
+                if (d - ta.radius > h.reach) return;
+                if (d > 0.9f && h.arc < 359 && mabs(mwrapPi(yawOf(dx, dz) - facing)) > half) return;
+            }
             t.lastSerialFrom[t.lastAt] = e.id; t.lastSerial[t.lastAt] = e.serial; t.lastHit[t.lastAt] = (u8)hi; t.lastAt = (t.lastAt + 1) & 3;
-            applyHit(e, t, h, dx, dz);
+            applyHit(e, t, h, hdx, hdz);
         });
     }
     for (size_t fi = 0; fi < m.fire.size() && fi < 32; fi++) {
@@ -441,12 +616,44 @@ void Sim::stepMove(Ent& e) {
         else if (e.player) dir = Vec3(msin(e.yaw) * mcos(e.pitch), msin(e.pitch), -mcos(e.yaw) * mcos(e.pitch));
         fireShot(e, m.proj, Vec3(msin(e.yaw) * 0.5f, y0, -mcos(e.yaw) * 0.5f), dir);
     }
+    // 出招中放出的飛行物
+    for (size_t ei = 0; ei < m.emits.size() && ei < 32; ei++) {
+        const SimEmit& q = m.emits[ei];
+        if (t1 < q.t || (e.emitDone & (1u << ei))) continue;
+        e.emitDone |= 1u << ei;
+        int cnt = mmax(q.count, 1);
+        for (int k = 0; k < cnt; k++) {
+            f32 off = cnt == 1 ? 0.0f : q.fan >= 359.5f ? q.fan * k / cnt : q.fan * ((f32)k / (cnt - 1) - 0.5f);
+            f32 ay = e.yaw + (q.az + off) * DEG, cp = mcos(q.pitch * DEG), sp = msin(q.pitch * DEG);
+            Vec3 dir(msin(ay) * cp, sp, -mcos(ay) * cp);
+            Vec3 from(msin(ay) * q.fwd + mcos(e.yaw) * q.side, e.y + a.height * 0.62f, -mcos(ay) * q.fwd + msin(e.yaw) * q.side);
+            fireShot(e, q.proj, from, dir);
+        }
+    }
 }
 
 void Sim::stepHero(Ent& e, const Input& in) {
     const SimArch& a = def->arch[e.arch];
-    if (in.pressed & (BTN_LIGHT | BTN_HEAVY | BTN_JUMP | BTN_DODGE | BTN_RELOAD | BTN_SPECIAL)) { e.buffer = in.pressed; e.bufferT = 0.28f; }
+    if (in.pressed & (BTN_JUMP | BTN_DODGE | BTN_RELOAD | BTN_SPECIAL)) { e.buffer = in.pressed & (u16)~(BTN_LIGHT | BTN_HEAVY); e.bufferT = 0.28f; }
     e.bufferT -= dt; if (e.bufferT <= 0) e.buffer = 0;
+    for (int k = 0; k < 2; k++) if (in.pressed & (k ? BTN_HEAVY : BTN_LIGHT)) {
+        int lights = 0; for (int i = 0; i < e.qn; i++) if (e.q[i] == 0) lights++;
+        e.qTap = time;
+        if (e.qn < 7 && (k == 1 || lights < 4)) { e.q[e.qn] = (u8)k; e.qT[e.qn] = time; e.qn++; }
+    }
+    auto popKey = [&]() { for (int i = 1; i < e.qn; i++) { e.q[i - 1] = e.q[i]; e.qT[i - 1] = e.qT[i]; } if (e.qn) e.qn--; };
+    // 下一個該打出來的鍵（-1 沒有）。連段中先按好的都算數：輕攻擊途中有按重攻擊，或停手不到 0.8 秒；可以追加的招式途中按的重攻擊；其他只留 0.42 秒內按的
+    auto wantKey = [&]() -> int {
+        bool inMove = e.state == S_ATTACK && e.move >= 0, light = inMove && e.chain > 0 && e.chain < 100;
+        while (e.qn) {
+            bool ok;
+            if (light) { bool hasR = false; for (int i = 0; i < e.qn; i++) if (e.q[i] == 1) hasR = true; ok = hasR || time - e.qTap < 0.8f; }
+            else ok = (inMove && def->moves[e.move].next >= 0 && e.q[0] == 1) || time - e.qT[0] < 0.42f;
+            if (ok) return e.q[0];
+            popKey();
+        }
+        return -1;
+    };
     f32 il = msqrt(in.mx * in.mx + in.mz * in.mz);
     f32 ix = il > 1 ? in.mx / il : in.mx, iz = il > 1 ? in.mz / il : in.mz;
     il = mmin(il, 1.0f);
@@ -457,16 +664,29 @@ void Sim::stepHero(Ent& e, const Input& in) {
     auto faceAttack = [&]() {
         if (a.shooter) { e.yaw = in.yaw; return; }
         if (want) { e.yaw = inYaw; return; }
-        Ent* best = nullptr; f32 bd = 4.0f;       // 沒推方向：轉向最近的敵人
-        nearby(e.x, e.z, 4.0f, [&](Ent& t) { if (t.team == e.team || t.state == S_DEAD || t.state == S_DOWN) return; f32 d = msqrt((f32)((t.x - e.x) * (t.x - e.x) + (t.z - e.z) * (t.z - e.z))); if (d < bd) { bd = d; best = &t; } });
+        // 沒推方向：先找面前（左右各約 66°）最順手的敵人，沒有的話轉向 4 m 內最近的
+        Ent* best = nullptr; f32 bs = 1e9f; Ent* nearE = nullptr; f32 bd = 4.0f;
+        nearby(e.x, e.z, mmax(a.aimReach, 4.0f), [&](Ent& t) {
+            if (t.team == e.team || t.state == S_DEAD || t.state == S_DOWN || t.state == S_HELD) return;
+            f32 dx = (f32)(t.x - e.x), dz = (f32)(t.z - e.z), d = msqrt(dx * dx + dz * dz), ang = mabs(mwrapPi(yawOf(dx, dz) - e.yaw));
+            if (d < bd) { bd = d; nearE = &t; }
+            f32 sc = d * (a.aimReach > 8 ? 0.16f : 1.0f) + ang * (a.aimReach > 8 ? 6.0f : 2.2f) + t.id * 1e-4f;
+            if (d < a.aimReach && ang < 1.15f && sc < bs) { bs = sc; best = &t; }
+        });
+        if (!best) best = nearE;
         if (best) e.yaw = yawOf((f32)(best->x - e.x), (f32)(best->z - e.z));
     };
     auto tryAttack = [&]() -> bool {
-        if (take(BTN_LIGHT)) {
+        int k = wantKey();
+        if (k == 0) {
+            popKey();
             int mv = !e.grounded ? a.jumpAtk : (e.sprinting && e.speed > a.run * 1.1f && a.dash >= 0) ? a.dash : (a.light.empty() ? -1 : a.light[0]);
             if (mv >= 0) { faceAttack(); startMove(e, mv); e.chain = 1; return true; }
         }
-        if (take(BTN_HEAVY) && e.grounded && !a.heavy.empty()) { faceAttack(); startMove(e, a.heavy[0]); e.chain = 100; return true; }
+        if (k == 1) {
+            popKey();
+            if (e.grounded && !a.heavy.empty()) { faceAttack(); startMove(e, a.heavy[0]); e.chain = 100; if (def->moves[a.heavy[0]].next < 0) e.qn = 0; return true; }
+        }
         if (take(BTN_SPECIAL) && e.grounded && a.special >= 0) { faceAttack(); startMove(e, a.special); e.chain = 100; e.invuln = def->moves[a.special].duration; return true; }
         return false;
     };
@@ -552,14 +772,24 @@ void Sim::stepHero(Ent& e, const Input& in) {
         if (e.state != S_ATTACK) break;
         if (e.moveT >= m.cancel) {
             int nx = -1; u8 chain = e.chain;
-            if (e.buffer & BTN_LIGHT) { if (chain < 100 && chain < (int)a.light.size()) { nx = a.light[chain]; chain++; e.buffer &= ~BTN_LIGHT; } }
-            else if (e.buffer & BTN_HEAVY) {
-                if (chain < 100 && chain < (int)a.heavy.size()) { nx = a.heavy[chain]; chain = 100; }
-                else if (m.next >= 0) { nx = m.next; chain = 100; }
-                if (nx >= 0) e.buffer &= ~BTN_HEAVY;
+            int k = wantKey();
+            if (k == 0 && !a.light.empty()) {
+                popKey();
+                if (chain < 100 && chain < (int)a.light.size()) { nx = a.light[chain]; chain++; } else { nx = a.light[0]; chain = 1; }      // 打完一輪從頭再來
+            } else if (k == 1) {
+                popKey();
+                if (m.next >= 0) { nx = m.next; chain = 100; }
+                else if (!a.heavy.empty()) { nx = a.heavy[chain < 100 && chain < (int)a.heavy.size() ? chain : 0]; chain = 100; }
+                if (nx >= 0 && def->moves[nx].next < 0) e.qn = 0;
             } else if ((e.buffer & BTN_DODGE)) { e.buffer &= ~BTN_DODGE; setState(e, S_DODGE); setClip(e, CL_DODGE); if (want) e.yaw = inYaw; e.invuln = 0.3f; break; }
-            if (nx >= 0) { faceAttack(); startMove(e, nx); e.chain = chain; break; }
+            if (nx >= 0) {
+                if (def->moves[nx].back && !want) e.yaw = mwrapPi(e.yaw + PI); else faceAttack();
+                startMove(e, nx); e.chain = chain; break;
+            }
+            if ((in.held & BTN_GUARD) && !a.shooter && e.grounded && e.held == 0xffff) { setState(e, S_GUARD); setClip(e, CL_GUARD); e.guardUp = true; e.qn = 0; break; }      // 收招時可以改成防禦
+            if (take(BTN_JUMP) && e.grounded) { e.vy = a.jump; e.grounded = false; setState(e, S_JUMP); setClip(e, CL_JUMP); e.qn = 0; ev(EV_JUMP, e.id, 0, e.x, e.y, e.z); break; }
         }
+        if (m.grab0 >= 0 && e.held == 0xffff && e.moveT > m.grab1 + 0.04f && e.moveT < m.grabSlam) { setState(e, S_IDLE); break; }      // 沒抓到人：手收回來
         if (e.moveT >= m.duration) { setState(e, e.grounded ? S_IDLE : S_JUMP); if (!e.grounded) setClip(e, CL_FALL); }
         break; }
     default: break;
@@ -621,6 +851,7 @@ void Sim::stepFoe(Ent& e) {
             else { moveYaw = toYaw + ((e.id & 1) ? 1.62f : -1.62f); speed = ((e.id >> 1) % 3) ? a.walk * 0.45f : 0.0f; }   // 在圈上慢慢繞，或站著
             if (d < 22 && rng.chance(a.shoutChance * dt)) { e.yaw = toYaw; setState(e, S_SHOUT); setClip(e, CL_SHOUT); ev(EV_SHOUT, e.id, 0, e.x, e.y + 1.6f, e.z); return; }
         }
+        if (a.guardNear > 0 && d < a.guardNear && e.cool > 0 && e.ai != AI_CHASE && (tg->state == S_ATTACK || d < a.guardNear * 0.65f)) { e.yaw = toYaw; setState(e, S_GUARD); setClip(e, CL_GUARD); e.guardUp = true; e.aiT = 0.3f; return; }
         if (attackerBusy && d < 4.5f && a.guardChance > 0 && rng.chance(a.guardChance * dt * 6)) { setState(e, S_GUARD); setClip(e, CL_GUARD); e.guardUp = true; e.aiT = rng.range(0.3f, 0.9f); return; }
     }
     if (speed > 0 && mabs(mwrapPi(moveYaw - toYaw)) < 0.3f) {      // 正要走向玩家：有牆擋著就繞路
@@ -692,16 +923,24 @@ void Sim::step(const Input* in, int n) {
         case S_AIR:
             physics(e, 0, 0);
             if (e.grounded) {
-                if (e.hp <= 0) { setState(e, S_DEAD); setClip(e, CL_DOWN); e.stateT = 0.6f; }
+                if (e.hp <= 0 && !(e.player && def->revive)) { setState(e, S_DEAD); setClip(e, CL_DOWN); e.stateT = 0.6f; }
                 else { setState(e, S_DOWN); setClip(e, CL_DOWN); }
             }
             continue;
-        case S_DOWN: physics(e, 0, 0); if (e.stateT > 0.75f) { setState(e, S_GETUP); setClip(e, CL_GETUP); e.invuln = a.clipLen[CL_GETUP] + 0.3f; } continue;
+        case S_HELD: { Ent* by = byId(e.heldBy); if (!by || by->state != S_ATTACK || by->held != e.id) { e.heldBy = 0xffff; setState(e, S_AIR); setClip(e, CL_AIR_HIT); e.grounded = false; e.vy = 0; } continue; }
+        case S_DOWN: physics(e, 0, 0);
+            if (e.hp <= 0 && e.player && def->revive) {      // 倒下的玩家：過一下起身，血回滿
+                if (e.stateT > 1.6f) { e.hp = a.hp; e.qn = 0; setState(e, S_GETUP); setClip(e, CL_GETUP); e.invuln = a.clipLen[CL_GETUP] + 1.2f; ev(EV_REVIVE, e.id, 0, e.x, e.y + 1, e.z); }
+                continue;
+            }
+            if (e.stateT > 0.75f) { setState(e, S_GETUP); setClip(e, CL_GETUP); e.invuln = a.clipLen[CL_GETUP] + 0.3f; } continue;
         case S_GETUP: physics(e, 0, 0); if (e.stateT >= a.clipLen[CL_GETUP]) setState(e, S_IDLE); continue;
         case S_DEAD: physics(e, 0, 0); if (!e.player && e.stateT > 3.2f) e.used = false; continue;
         default: break;
         }
         if (e.player) {
+            e.hurtT += dt;
+            if (a.regen > 0 && e.hurtT > a.regenDelay && e.hp < a.hp) e.hp = mmin(a.hp, e.hp + a.regen * dt);
             int pi = -1;
             for (size_t k = 0; k < players.size(); k++) if (players[k] == (int)i) pi = (int)k;
             Input none;
@@ -731,7 +970,7 @@ void Sim::step(const Input* in, int n) {
         if (def->objective == "survive" && def->timeLimit > 0 && time >= def->timeLimit) { won = true; ev(EV_WIN, 0, 0, 0, 0, 0); }
         int present = 0, down = 0;          // 多人：全部的人都倒下才算輸
         for (int pi : players) if (pi >= 0) { present++; if (ents[pi].state == S_DEAD) down++; }
-        if (present > 0 && down == present) lost = true;
+        if (present > 0 && down == present && !def->revive) lost = true;
         if (lost) ev(EV_LOSE, 0, 0, 0, 0, 0);
     }
 }
@@ -836,13 +1075,13 @@ bool decodeInput(const u8* d, size_t len, Input& in) {
 // ---------- 規則 ↔ JSON（給 match.wasm 與伺服器用） ----------
 Json SimDef::toJson() const {
     Json j = Json::obj();
-    j.set("tickRate", tickRate); j.set("gravity", gravity); j.set("objective", objective); j.set("goal", goal); j.set("timeLimit", timeLimit); j.set("bounds", bounds); j.set("engage", engage); j.set("navSize", navSize); j.set("navRows", navRows);
+    j.set("tickRate", tickRate); j.set("gravity", gravity); j.set("objective", objective); j.set("goal", goal); j.set("timeLimit", timeLimit); j.set("bounds", bounds); j.set("engage", engage); j.set("navSize", navSize); j.set("navRows", navRows); j.set("revive", revive);
     Json ja = Json::arr();
     for (auto& a : arch) {
         Json q = Json::obj();
         q.set("name", a.name); q.set("character", a.character); q.set("style", a.style); q.set("hero", a.hero); q.set("shooter", a.shooter); q.set("team", (int)a.team);
         Json nums = Json::arr();
-        for (f32 v : {a.hp, a.walk, a.run, a.sprint, a.radius, a.height, a.jump, a.mass, a.sight, a.attackRange, a.attackEvery, a.guardChance, a.fleeBelow, a.shoutChance, a.leapChance, a.keepAway, a.aimTime, a.ring}) nums.push((f64)v);
+        for (f32 v : {a.hp, a.walk, a.run, a.sprint, a.radius, a.height, a.jump, a.mass, a.sight, a.attackRange, a.attackEvery, a.guardChance, a.fleeBelow, a.shoutChance, a.leapChance, a.keepAway, a.aimTime, a.ring, a.guardNear, a.scare, a.regen, a.regenDelay, a.aimReach}) nums.push((f64)v);
         q.set("n", nums);
         Json cl = Json::arr(), ln = Json::arr(); for (int i = 0; i < CL_COUNT; i++) { cl.push(a.clip[i]); ln.push((f64)a.clipLen[i]); }
         q.set("clip", cl); q.set("clipLen", ln);
@@ -860,15 +1099,21 @@ Json SimDef::toJson() const {
         Json q = Json::obj();
         q.set("name", m.name); q.set("clip", m.clip); q.set("duration", m.duration); q.set("cancel", m.cancel); q.set("proj", m.proj); q.set("next", m.next); q.set("armor", m.armor);
         Json hs = Json::arr();
-        for (auto& h : m.hits) { Json x = Json::arr(); for (f32 v : {h.t0, h.t1, h.az, h.arc, h.reach, h.damage, h.knock, h.launch, (f32)h.flags, (f32)h.proj}) x.push((f64)v); hs.push(x); }
+        for (auto& h : m.hits) { Json x = Json::arr(); for (f32 v : {h.t0, h.t1, h.az, h.arc, h.reach, h.damage, h.knock, h.launch, (f32)h.flags, (f32)h.proj, h.burst, h.fwd, h.path}) x.push((f64)v); hs.push(x); }
         q.set("hits", hs);
         Json fr = Json::arr(); for (f32 v : m.fire) fr.push((f64)v); q.set("fire", fr);
         Json rt = Json::arr(); for (f32 v : m.root) rt.push((f64)v); q.set("root", rt);
+        Json es = Json::arr();
+        for (auto& e : m.emits) { Json x = Json::arr(); for (f32 v : {e.t, (f32)e.proj, e.az, e.fan, e.pitch, e.side, e.fwd, (f32)e.count}) x.push((f64)v); es.push(x); }
+        q.set("emits", es);
+        Json ex = Json::arr();
+        for (f32 v : {m.safe0, m.safe1, m.back ? 1.0f : 0.0f, m.grab0, m.grab1, m.grabSlam, m.grabDamage, m.grabReach, m.grabNear, m.grabRadius, m.warpT, m.warpReach, m.warpCone, m.warpGap, m.warpFar}) ex.push((f64)v);
+        q.set("x", ex);
         jm.push(q);
     }
     j.set("moves", jm);
     Json jp = Json::arr();
-    for (auto& p : proj) { Json q = Json::obj(); q.set("name", p.name); Json x = Json::arr(); for (f32 v : {p.speed, p.gravity, p.life, p.radius, p.damage, p.knock, p.launch, p.spread, (f32)p.flags, (f32)p.pierce, (f32)p.count, p.hitscan ? 1.0f : 0.0f}) x.push((f64)v); q.set("n", x); jp.push(q); }
+    for (auto& p : proj) { Json q = Json::obj(); q.set("name", p.name); Json x = Json::arr(); for (f32 v : {p.speed, p.gravity, p.life, p.radius, p.damage, p.knock, p.launch, p.spread, (f32)p.flags, (f32)p.pierce, (f32)p.count, p.hitscan ? 1.0f : 0.0f, p.ground ? 1.0f : 0.0f, (f32)p.path, p.turns, p.far, p.interval, p.rehit, p.tall, p.height, p.blastR, p.blastDamage, p.blastKnock, p.blastLaunch, (f32)p.blastFlags}) x.push((f64)v); q.set("n", x); jp.push(q); }
     j.set("proj", jp);
     Json js = Json::arr();
     for (auto& s : spawns) { Json x = Json::arr(); for (f64 v : {(f64)s.arch, s.x, s.z, (f64)s.radius, (f64)s.interval, (f64)s.start, (f64)s.count, (f64)s.maxAlive, (f64)s.wave}) x.push(v); js.push(x); }
@@ -877,11 +1122,11 @@ Json SimDef::toJson() const {
 }
 bool SimDef::fromJson(const Json& j) {
     *this = SimDef();
-    tickRate = j.i("tickRate", 30); gravity = j.f("gravity", 24); objective = j.str("objective", "defeat"); goal = j.i("goal", 100); timeLimit = j.f("timeLimit", 0); bounds = j["bounds"].num(0); engage = j.i("engage", 4); navSize = j.i("navSize", 96); navRows = j.i("navRows", 96);
+    tickRate = j.i("tickRate", 30); gravity = j.f("gravity", 24); objective = j.str("objective", "defeat"); goal = j.i("goal", 100); timeLimit = j.f("timeLimit", 0); bounds = j["bounds"].num(0); engage = j.i("engage", 4); navSize = j.i("navSize", 96); navRows = j.i("navRows", 96); revive = j.boolean("revive", false);
     for (size_t i = 0; i < j["arch"].size(); i++) {
         const Json& q = j["arch"][i]; SimArch a;
         a.name = q.str("name", ""); a.character = q.str("character", ""); a.style = q.str("style", ""); a.hero = q.boolean("hero", false); a.shooter = q.boolean("shooter", false); a.team = (u8)q.i("team", 1);
-        f32* dst[] = {&a.hp, &a.walk, &a.run, &a.sprint, &a.radius, &a.height, &a.jump, &a.mass, &a.sight, &a.attackRange, &a.attackEvery, &a.guardChance, &a.fleeBelow, &a.shoutChance, &a.leapChance, &a.keepAway, &a.aimTime, &a.ring};
+        f32* dst[] = {&a.hp, &a.walk, &a.run, &a.sprint, &a.radius, &a.height, &a.jump, &a.mass, &a.sight, &a.attackRange, &a.attackEvery, &a.guardChance, &a.fleeBelow, &a.shoutChance, &a.leapChance, &a.keepAway, &a.aimTime, &a.ring, &a.guardNear, &a.scare, &a.regen, &a.regenDelay, &a.aimReach};
         for (size_t k = 0; k < sizeof dst / sizeof *dst; k++) *dst[k] = q["n"][k].f(*dst[k]);
         for (int k = 0; k < CL_COUNT; k++) { a.clip[k] = q["clip"][(size_t)k].i(-1); a.clipLen[k] = q["clipLen"][(size_t)k].f(0.5f); }
         auto ints = [&](const char* key, std::vector<int>& v) { for (size_t k = 0; k < q[key].size(); k++) v.push_back(q[key][k].i()); };
@@ -893,14 +1138,17 @@ bool SimDef::fromJson(const Json& j) {
     for (size_t i = 0; i < j["moves"].size(); i++) {
         const Json& q = j["moves"][i]; SimMove m;
         m.name = q.str("name", ""); m.clip = q.i("clip", -1); m.duration = q.f("duration", 0.6f); m.cancel = q.f("cancel", 0.4f); m.proj = q.i("proj", -1); m.next = q.i("next", -1); m.armor = q.f("armor", 0);
-        for (size_t k = 0; k < q["hits"].size(); k++) { const Json& x = q["hits"][k]; SimHit h; h.t0 = x[0].f(); h.t1 = x[1].f(); h.az = x[2].f(); h.arc = x[3].f(); h.reach = x[4].f(); h.damage = x[5].f(); h.knock = x[6].f(); h.launch = x[7].f(); h.flags = (u8)x[8].i(); h.proj = x[9].i(-1); m.hits.push_back(h); }
+        for (size_t k = 0; k < q["hits"].size(); k++) { const Json& x = q["hits"][k]; SimHit h; h.t0 = x[0].f(); h.t1 = x[1].f(); h.az = x[2].f(); h.arc = x[3].f(); h.reach = x[4].f(); h.damage = x[5].f(); h.knock = x[6].f(); h.launch = x[7].f(); h.flags = (u8)x[8].i(); h.proj = x[9].i(-1); h.burst = x[10].f(); h.fwd = x[11].f(); h.path = x[12].f(); m.hits.push_back(h); }
         for (size_t k = 0; k < q["fire"].size(); k++) m.fire.push_back(q["fire"][k].f());
         for (size_t k = 0; k < q["root"].size(); k++) m.root.push_back(q["root"][k].f());
+        for (size_t k = 0; k < q["emits"].size(); k++) { const Json& x = q["emits"][k]; SimEmit e; e.t = x[0].f(); e.proj = x[1].i(-1); e.az = x[2].f(); e.fan = x[3].f(); e.pitch = x[4].f(); e.side = x[5].f(); e.fwd = x[6].f(); e.count = x[7].i(1); m.emits.push_back(e); }
+        { const Json& x = q["x"]; if (x.size() >= 15) { m.safe0 = x[0].f(); m.safe1 = x[1].f(); m.back = x[2].f() > 0.5f; m.grab0 = x[3].f(); m.grab1 = x[4].f(); m.grabSlam = x[5].f(); m.grabDamage = x[6].f(); m.grabReach = x[7].f(); m.grabNear = x[8].f(); m.grabRadius = x[9].f(); m.warpT = x[10].f(); m.warpReach = x[11].f(); m.warpCone = x[12].f(); m.warpGap = x[13].f(); m.warpFar = x[14].f(); } }
         moves.push_back(m);
     }
     for (size_t i = 0; i < j["proj"].size(); i++) {
         const Json& q = j["proj"][i]; const Json& x = q["n"]; SimProj p; p.name = q.str("name", "");
         p.speed = x[0].f(); p.gravity = x[1].f(); p.life = x[2].f(); p.radius = x[3].f(); p.damage = x[4].f(); p.knock = x[5].f(); p.launch = x[6].f(); p.spread = x[7].f(); p.flags = (u8)x[8].i(); p.pierce = x[9].i(); p.count = x[10].i(1); p.hitscan = x[11].f() > 0.5f;
+        if (x.size() >= 25) { p.ground = x[12].f() > 0.5f; p.path = (u8)x[13].i(); p.turns = x[14].f(); p.far = x[15].f(); p.interval = x[16].f(); p.rehit = x[17].f(); p.tall = x[18].f(); p.height = x[19].f(); p.blastR = x[20].f(); p.blastDamage = x[21].f(); p.blastKnock = x[22].f(); p.blastLaunch = x[23].f(); p.blastFlags = (u8)x[24].i(); }
         proj.push_back(p);
     }
     for (size_t i = 0; i < j["spawns"].size(); i++) { const Json& x = j["spawns"][i]; SimSpawn s; s.arch = x[0].i(); s.x = x[1].num(); s.z = x[2].num(); s.radius = x[3].f(); s.interval = x[4].f(); s.start = x[5].f(); s.count = x[6].i(); s.maxAlive = x[7].i(); s.wave = x[8].i(); spawns.push_back(s); }

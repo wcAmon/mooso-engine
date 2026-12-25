@@ -80,6 +80,19 @@
 | `projectile` | 這招會放出哪一種子彈 | |
 | `shockwave` | true＝每一下都放一道子彈（衝擊波），而不是近身判定 | false |
 | `melee` | 有 projectile 時仍然保留近身判定 | false |
+| `safe` | `[從, 到]` 秒：這段時間無敵 | |
+| `dash` | `[[從, 到, 公尺], …]`：這段時間往前衝多遠（負的往後） | 照動作 |
+| `hop` | `[起跳, 落地, 高度]`：出招中跳起來 | |
+| `back` | true＝沒推方向時先轉身再出招（來回衝刺用） | false |
+| `shots` | 發射器：`[{"t": 秒, "projectile": 名字, "az": 偏幾度, "n": 幾發, "fan": 扇形幾度（360＝一圈）, "pitch": 仰角, "side": 往右偏, "fwd": 往前偏}]` | |
+| `grab` | 抓摔：`{"t": [從, 到], "slam": 幾秒摔下, "damage", "reach", "near": 波及傷害, "radius"}`；防禦擋不住 | |
+| `warp` | 閃到目標背後：`{"t": 秒, "reach": 找多遠, "cone": 面前幾度, "gap": 離背後多遠, "far": 沒目標時往前多遠}` | |
+| `title` `note` | 招式表上顯示的名字與說明 | |
+
+`hits` 每一項還可以寫：`t`（`[從, 到]` 秒；比動作裡的揮擊多出來的項目一定要寫）、
+`burst`（半徑幾公尺的範圍爆發，不看方向）、`fwd`（爆發的中心在身前幾公尺）、
+`path`（寬幾公尺：從出招的位置到現在的位置，沿路都打到，配 `dash` 用）。
+`flags` 另有 `heavy`（打得斷 `armor` 1 的招式）。`armor`：1＝一般攻擊打不斷，2＝什麼都打不斷而且傷害減半。
 
 ## projectiles：子彈、箭、衝擊波
 
@@ -88,6 +101,12 @@
 
 `speed`（m/s）、`gravity`、`life`（秒）、`radius`、`damage`、`knock`、`launch`、`flags`（同上）、
 `spread`（散布，弧度）、`pierce`（可以穿過幾個）、`count`（一次幾發）、`hitscan`（true＝瞬間命中）。
+
+進階：`ground`（貼著地面跑）、`height`（離地多高飛）、`tall`（判定往上多高）、
+`path`：`"orbit"`（繞著施放者轉 `turns` 圈、半徑 `far`）或 `"boomerang"`（飛到 `far` 再回來）、
+`rehit`（同一個人隔幾秒可以再被打一次）、`interval`（`speed` 0 時＝留在原地的區域，每隔幾秒打一次範圍內所有人）、
+`blast`：`{"radius", "damage", "knock", "launch", "flags"}`（結束時爆炸）。
+外觀：`look`（beam lance crescent arrow knife spikes pillars disc rain phoenix gale）、`size`、`tilt`（度）、`color`。
 
 ## weapons：槍（射擊角色）
 
@@ -111,7 +130,9 @@
     {"type": "clear"}                      # 所有波次的敵人都打倒
     {"type": "survive", "timeLimit": 120}  # 撐過幾秒
 
-玩家血量歸零就輸。`defeat` 的 goal 不能大於敵人總數（`mooso check` 會提醒）。
+    {"type": "endless"}                    # 沒有終點，只計擊破數
+
+玩家血量歸零就輸（除非 `player.revive`）。`defeat` 的 goal 不能大於敵人總數（`mooso check` 會提醒）。
 
 ## player、camera、其他
 
@@ -121,9 +142,18 @@
     "camera": {"mode": "shoulder", "distance": 2.7, "side": 0.55, "fov": 68}
     "flashlight": true     # 或 {"power": 26, "range": 28, "spread": 0.62, "color": "#fff1dc"}
 
+`player` 另外可以寫：`"revive": true`（血歸零只會倒地，起身後回滿，不會輸）、
+`"choices": ["a", "b"]`（可以換的原型；網頁上用數字鍵或開始畫面選，CLI 用 `mooso run --hero 名字`。目前只有單機支援）。
+可以選的原型建議寫 `label`（名字）、`role`（一句定位）、`tip`（提示），招式寫 `title`／`note`，網頁會做出選角按鈕與招式表（Tab）。
+
+原型另有：`regen`／`regenDelay`（幾秒沒挨打後每秒回多少血）、`aimReach`（出招時自動轉向多遠內的敵人）、
+`guardNear`（玩家在這個距離內出招就舉盾）、`scare`（附近有大爆發時逃跑的機率）、`armor`（所有招式的預設值）、
+`"dash": ""`（關掉衝刺攻擊）。最外層 `"engage": 2` 限制同時幾個敵人出手。
+
 ## 操作（預設）
 
 動作：WASD 移動、滑鼠看、左鍵輕攻擊、右鍵重攻擊、空白鍵跳、Shift 衝刺、F 防禦、Q 閃避、E 特殊。
 射擊：左鍵開槍、右鍵瞄準、R 換彈、F 近戰、其餘相同。手機有虛擬搖桿與按鈕，也支援手把。
 改鍵：`"controls": {"keys": {"KeyC": "heavy", "KeyX": "light"}}`
 （動作名：up down left right jump sprint guard dodge special light heavy fire aim reload use）。
+`"controls": {"jumpSprint": true}`：移動中按住跳躍鍵＝衝刺，短按才是跳（Shift 可以改派給防禦）。

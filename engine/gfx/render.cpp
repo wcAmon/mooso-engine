@@ -296,6 +296,14 @@ void Gfx::fxSprite(Vec3 p, f32 size, Vec3 color, f32 alpha, int shape) {
         fx.push_back({{q.x, q.y, q.z}, {color.x, color.y, color.z, alpha}, {t[0], t[1], (f32)shape}});
     }
 }
+void Gfx::fxGround(Vec3 p, f32 size, Vec3 color, f32 alpha, int shape) {
+    Vec3 c = p - cam.pos;
+    const f32 uv[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+    for (auto& t : uv) {
+        Vec3 q = c + Vec3((t[0] * 2 - 1) * size, 0, (t[1] * 2 - 1) * size);
+        fx.push_back({{q.x, q.y, q.z}, {color.x, color.y, color.z, alpha}, {t[0], t[1], (f32)shape}});
+    }
+}
 void Gfx::fxBeam(Vec3 a, Vec3 b, f32 width, Vec3 color, f32 alpha) {
     Vec3 ra = a - cam.pos, rb = b - cam.pos;
     Vec3 side = norm(cross(rb - ra, (ra + rb) * 0.5f)) * (width * 0.5f);

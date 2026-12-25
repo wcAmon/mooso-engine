@@ -87,6 +87,7 @@ struct Gfx {
     void draw(MeshId id, const Inst& inst);
     void light(const Light& l);
     void fxSprite(Vec3 p, f32 size, Vec3 color, f32 alpha = 1, int shape = 0);      // shape：0 圓光點、2 圓環
+    void fxGround(Vec3 p, f32 size, Vec3 color, f32 alpha = 1, int shape = 2);      // 平貼地面的光圈（範圍爆發）
     void fxBeam(Vec3 a, Vec3 b, f32 width, Vec3 color, f32 alpha = 1);              // 朝向鏡頭的光束（子彈軌跡）
     void fxRibbon(const Vec3* a, const Vec3* b, int n, Vec3 color, f32 alpha = 1);  // 光帶（武器軌跡），a[i]–b[i] 是第 i 節的兩端，i=0 最新
     void end(GLuint target = 0);

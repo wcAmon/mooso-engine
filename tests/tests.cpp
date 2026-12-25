@@ -119,6 +119,125 @@ static void testGame(const std::string& path, const char* name, int ticks) {
     printf("  %d 步：擊破 %d、場上 %d、玩家血量 %.0f、%s；每步 %.3f ms；快照 %d 個角色 %zu 位元組\n", ticks, a.kills, a.alive, a.hp, a.won ? "勝利" : a.lost ? "失敗" : "進行中", a.msPerTick, a.ents, a.snapBytes);
 }
 
+// 連段：沒有敵兵，照人的速度按「輕×k 再按重（可以追加的再按重）」，看實際出了哪些招式。
+// 也檢查新規則：範圍爆發、抓摔、閃到背後、飛行物（穿透只打一次、會回來的、留在原地的）。
+static std::vector<std::string> playKeys(const GameDef& def, int arch, const std::string& keys, int gap, int tail) {
+    SimDef d = def.sim; d.spawns.clear();
+    Sim sim; sim.init(&d, nullptr, 5);
+    sim.addPlayer(arch, 0, 0, 0);
+    std::vector<std::string> seen; int last = -1; u16 lastSerial = 0xffff;
+    int total = (int)keys.size() * gap + tail;
+    for (int t = 0; t < total; t++) {
+        Input in;
+        if (t % gap == 0 && t / gap < (int)keys.size()) in.pressed = keys[t / gap] == 'L' ? BTN_LIGHT : BTN_HEAVY;
+        sim.step(&in, 1);
+        const Ent& me = sim.ents[sim.players[0]];
+        if (me.state == S_ATTACK && (me.move != last || me.serial != lastSerial)) { last = me.move; lastSerial = me.serial; std::string n = d.moves[me.move].name; seen.push_back(n.substr(n.find(':') + 1)); }
+    }
+    return seen;
+}
+static void testMusou(const std::string& path) {
+    printf("[連段與新規則] musou\n");
+    std::string text, err;
+    if (!readFile(path, text)) { CHECK(false, "讀不到 %s", path.c_str()); return; }
+    Json pack = Json::parse(text, &err);
+    WorldRecipe recipe; recipe.load(pack["world"], &err);
+    GameDef def;
+    CHECK(def.build(pack, &recipe, &err, false), "%s", err.c_str());
+    CHECK(def.heroes.size() == 5, "應該有五位可以選的武將，實際 %zu", def.heroes.size());
+    auto join = [](const std::vector<std::string>& v) { std::string o; for (auto& x : v) { if (!o.empty()) o += " "; o += x; } return o; };
+    for (int hi : def.heroes) {
+        const SimArch& a = def.sim.arch[hi];
+        CHECK(a.light.size() == 6 && a.heavy.size() == 6, "%s 應該有 6 段輕攻擊、6 種重攻擊", a.name.c_str());
+        for (int k = 0; k < 6; k++) {
+            std::string keys(k, 'L'), want;
+            for (int i = 0; i < k; i++) want += "n" + std::to_string(i + 1) + " ";
+            keys += "R"; want += "c" + std::to_string(k + 1);
+            if (k == 2 || k == 5) { keys += "RR"; want += " c" + std::to_string(k + 1) + "b c" + std::to_string(k + 1) + "c"; }
+            std::string got = join(playKeys(def, hi, keys, 9, 150));
+            CHECK(got == want, "%s 按 %s：應該是「%s」，實際「%s」", a.name.c_str(), keys.c_str(), want.c_str(), got.c_str());
+        }
+        std::string got = join(playKeys(def, hi, "LLLLLLLLLL", 12, 120));       // 打完六下從頭再來
+        CHECK(got.rfind("n1 n2 n3 n4 n5 n6 n1", 0) == 0, "%s 連按輕攻擊：實際「%s」", a.name.c_str(), got.c_str());
+        got = join(playKeys(def, hi, "LLR", 3, 150));                       // 很快地連點也要出 C3
+        CHECK(got == "n1 n2 c3", "%s 快速連點 LLR：實際「%s」", a.name.c_str(), got.c_str());
+    }
+    // 一個擺好的場面：玩家在原點面向 -Z，敵兵站在指定位置不動（把 AI 的視野關掉）
+    auto arena = [&](const char* hero, SimDef& d, Sim& sim) {
+        d = def.sim; d.spawns.clear();
+        for (auto& a : d.arch) if (!a.hero) { a.sight = 0; a.shoutChance = 0; }
+        sim.init(&d, nullptr, 9);
+        for (size_t i = 0; i < d.arch.size(); i++) if (d.arch[i].name == hero) sim.addPlayer((int)i, 0, 0, 0);
+    };
+    auto archOf = [&](const char* n) { for (size_t i = 0; i < def.sim.arch.size(); i++) if (def.sim.arch[i].name == n) return (int)i; return 0; };
+    auto run = [&](Sim& sim, const std::string& keys, int ticks) { for (int t = 0; t < ticks; t++) { Input in; if (t % 9 == 0 && t / 9 < (int)keys.size()) in.pressed = keys[t / 9] == 'L' ? BTN_LIGHT : BTN_HEAVY; sim.step(&in, 1); } };
+    { // 抓摔：舉盾的人也抓得起來，摔下去扣 85
+        SimDef d; Sim sim; arena("spear", d, sim);
+        int g = sim.spawn(archOf("guard"), 0, -1.6, PI); sim.ents[g].guardUp = true; sim.ents[g].state = S_GUARD;
+        f32 hp0 = sim.ents[g].hp; bool held = false;
+        for (int t = 0; t < 60; t++) { Input in; if (t == 0) in.pressed = BTN_HEAVY; sim.step(&in, 1); if (sim.ents[g].state == S_HELD) held = true; }
+        CHECK(held, "擒摔沒有抓到面前舉盾的人");
+        CHECK(mabs(hp0 - sim.ents[g].hp - 85) < 0.5f, "擒摔應該扣 85，實際 %.1f", hp0 - sim.ents[g].hp);
+    }
+    { // 範圍爆發：C3 三段的震波打得到背後 6 m 的人，而且破防
+        SimDef d; Sim sim; arena("spear", d, sim);
+        int b = sim.spawn(archOf("raider"), 5, 1, 0), far = sim.spawn(archOf("raider"), 0, 14, 0);
+        run(sim, "LLRRR", 200);
+        CHECK(sim.ents[b].hp < d.arch[sim.ents[b].arch].hp - 30 || !sim.ents[b].used, "震地破防沒有打到側後方 6 m 的人");
+        CHECK(sim.ents[far].used && sim.ents[far].hp == d.arch[sim.ents[far].arch].hp, "震地破防不該打到 15 m 外的人");
+    }
+    { // 閃到背後
+        SimDef d; Sim sim; arena("dagger", d, sim);
+        int g = sim.spawn(archOf("guard"), 0, -5, PI);
+        Input in; in.pressed = BTN_HEAVY; sim.step(&in, 1);
+        bool behind = false;
+        for (int t = 0; t < 12; t++) { Input none; sim.step(&none, 1); if (sim.ents[sim.players[0]].z < sim.ents[g].z - 0.3) behind = true; }
+        CHECK(behind, "影襲沒有閃到目標背後（玩家 z=%.2f，目標 z=%.2f）", sim.ents[sim.players[0]].z, sim.ents[g].z);
+    }
+    { // 穿透的飛行物：一排三個人各打一次、只打一次
+        SimDef d; Sim sim; arena("spear", d, sim);
+        int e[3]; for (int k = 0; k < 3; k++) e[k] = sim.spawn(archOf("guard"), 0, -8 - 3.0 * k, PI);
+        run(sim, "LLLLLR", 110);
+        for (int k = 0; k < 3; k++) CHECK(mabs(d.arch[sim.ents[e[k]].arch].hp - sim.ents[e[k]].hp - 22) < 0.5f, "後躍突刺波應該讓第 %d 個人剛好扣 22，實際 %.1f", k + 1, d.arch[sim.ents[e[k]].arch].hp - sim.ents[e[k]].hp);
+    }
+    { // 繞場的飛盾：四周的人都打得到，而且會再打第二次
+        SimDef d; Sim sim; arena("knight", d, sim);
+        int e[4]; const f64 px[4] = {4.5, -4.5, 0, 0}, pz[4] = {0, 0, 4.5, -4.5};
+        for (int k = 0; k < 4; k++) e[k] = sim.spawn(archOf("guard"), px[k], pz[k], 0);
+        run(sim, "LLLR", 36 + 38);
+        int hit = 0; for (int k = 0; k < 4; k++) if (sim.ents[e[k]].hp < d.arch[sim.ents[e[k]].arch].hp) hit++;
+        CHECK(hit == 4, "飛盾繞場應該打到四周 4 個人，實際 %d 個", hit);
+        CHECK(sim.shots.empty() || !sim.shots[0].used || sim.shots[0].age > 0.3f, "飛盾應該還在飛");
+    }
+    { // 留在原地的箭雨＋結束時的爆炸
+        SimDef d; Sim sim; arena("bow", d, sim);
+        int e = sim.spawn(archOf("guard"), 5, -3, 0);
+        run(sim, "LLLR", 36 + 75);
+        f32 lost = d.arch[sim.ents[e].arch].hp - sim.ents[e].hp;
+        CHECK(lost > 11 * 3 + 40 - 1, "箭雨應該打好幾下再炸開，實際只扣 %.0f", lost);
+    }
+    { // 不會輸：血歸零倒地後自己起身，血回滿
+        SimDef d; Sim sim; arena("iron", d, sim);
+        Ent& me = sim.ents[sim.players[0]];
+        Ent foe; foe.team = 1; SimHit h; h.damage = 500;
+        sim.applyHit(foe, me, h, 0, 1);
+        bool down = false;
+        for (int t = 0; t < 150; t++) { Input none; sim.step(&none, 1); if (sim.ents[sim.players[0]].state == S_DOWN) down = true; }
+        CHECK(down && !sim.lost && sim.ents[sim.players[0]].hp == d.arch[sim.ents[sim.players[0]].arch].hp, "倒地後應該起身、血回滿、不算輸");
+    }
+    { // 換人
+        SimDef d; Sim sim; arena("spear", d, sim);
+        sim.setPlayerArch(0, archOf("knight"));
+        CHECK(d.arch[sim.ents[sim.players[0]].arch].name == "knight", "換成星盾失敗");
+        CHECK(join(playKeys(def, archOf("knight"), "R", 9, 60)) == "c1", "換人後的招式不對");
+    }
+    // 規則經 JSON 往返後，跑出來的結果要一樣（伺服器與瀏覽器用同一份規則）
+    Run a = simulate(def, recipe, 900, false), c = simulate(def, recipe, 900, true);
+    CHECK(a.hash == c.hash, "規則經 JSON 往返後結果不同（%08x / %08x）", a.hash, c.hash);
+    CHECK(a.kills > 0, "腳本一個敵人都沒打倒");
+    printf("  900 步：擊破 %d、場上 %d、玩家血量 %.0f；每步 %.3f ms\n", a.kills, a.alive, a.hp, a.msPerTick);
+}
+
 static void testCodecs() {
     printf("[小東西]\n");
     Input in; in.mx = 0.5f; in.mz = -1; in.yaw = 2.5f; in.pitch = -0.4f; in.held = 0x155; in.pressed = 0x42;
@@ -142,6 +261,7 @@ int main(int argc, char** argv) {
     testCodecs();
     testGame(dir + "/action/game.json", "action", 1800);
     testGame(dir + "/shooter/game.json", "shooter", 1800);
+    testMusou(dir + "/musou/game.json");
     printf("%s：%d 項通過、%d 項失敗\n", g_fail ? "有失敗" : "全部通過", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

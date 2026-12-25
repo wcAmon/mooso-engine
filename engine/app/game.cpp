@@ -68,6 +68,12 @@ void Game::restart() {
     prev = Snapshot(); cur = Snapshot(); acc = 0; started = false; hud = Hud(); hud.state = 3;
     camX = def.spawnX; camZ = def.spawnZ + 8; camY = world.height(def.spawnX, def.spawnZ) + 3;
 }
+void Game::setHero(int k) {
+    if (k < 0 || k >= (int)def.heroes.size() || def.heroes[k] == def.playerArch) return;
+    def.playerArch = def.heroes[k];
+    if (started && !remote) { sim.setPlayerArch(0, def.playerArch); takeSnapshot(sim, 0, cur); prev = cur; }
+}
+int Game::hero() const { for (size_t i = 0; i < def.heroes.size(); i++) if (def.heroes[i] == def.playerArch) return (int)i; return 0; }
 const EntSnap* Game::findEnt(const Snapshot& s, u16 id) const { for (auto& e : s.ents) if (e.id == id) return &e; return nullptr; }
 void Game::applySnapshot(const Snapshot& s) {
     prev = cur; cur = s;
@@ -101,10 +107,24 @@ void Game::handleEvents(const Snapshot& s) {
         case EV_BREAK: burst(p, 14, Vec3(8, 2.4f, 1.6f), 7.0f, 0.07f); shake = mmax(shake, 0.2f); break;
         case EV_KO: burst(p, 8, Vec3(8, 5.5f, 2.4f), 6.0f, 0.06f); break;
         case EV_IMPACT: burst(p, 5, Vec3(1.6f, 1.4f, 1.1f), 2.6f, 0.04f); break;
+        case EV_BURST: {            // 範圍爆發：地上一圈往外擴的環、塵土、震動
+            Vec3 col = e.a == s.playerId && def.playerArch < (int)def.arch.size() ? def.arch[def.playerArch].trail * 2.2f : Vec3(6, 5, 4);
+            for (int k = 0; k < 3; k++) { Spark sp; sp.p = p + Vec3(0, 0.12f + 0.05f * k, 0); sp.v = Vec3(0); sp.life = sp.max = 0.22f + 0.07f * k; sp.size = e.v * (0.42f + 0.12f * k); sp.color = col * (1.0f - 0.25f * k); sp.shape = 2; sp.flat = true; sp.grow = 1.9f; sp.gravity = 0; sparks.push_back(sp); }
+            { Spark sp; sp.p = p + Vec3(0, 0.6f, 0); sp.v = Vec3(0); sp.life = sp.max = 0.12f; sp.size = e.v * 0.22f; sp.color = col * 0.6f; sp.shape = 0; sp.gravity = 0; sparks.push_back(sp); }
+            if (sparks.size() < 600) for (int i = 0; i < mmin((int)(e.v * 5), 40); i++) { f32 an = r.range(0, TAU), rr = e.v * r.range(0.25f, 0.95f); Spark sp; sp.p = p + Vec3(msin(an) * rr, 0.1f, mcos(an) * rr); sp.v = Vec3(msin(an) * 2, r.range(3, 7.5f), mcos(an) * 2); sp.life = sp.max = r.range(0.3f, 0.6f); sp.size = r.range(0.05f, 0.11f); sp.color = Vec3(2.2f, 1.9f, 1.5f); sp.shape = 0; sp.gravity = 16; sparks.push_back(sp); }
+            shake = mmax(shake, mmin(0.12f + e.v * 0.05f, 0.6f));
+            break; }
+        case EV_WARP: {             // 閃身：原地與落點各一團光，中間一道殘光
+            Tracer t; t.a = p; t.b = Vec3(e.x2, e.y2, e.z2); t.life = 0.12f; t.color = Vec3(5, 8, 14); if (tracers.size() < 64) tracers.push_back(t);
+            burst(p, 10, Vec3(3, 5, 9), 3.5f, 0.06f); burst(t.b, 10, Vec3(3, 5, 9), 3.5f, 0.06f);
+            break; }
+        case EV_GRAB: burst(p, 6, Vec3(8, 3, 2), 3.0f, 0.05f); break;
+        case EV_REVIVE: burst(p, 24, Vec3(8, 7, 3), 6.0f, 0.07f); break;
         case EV_FIRE: {
             if (e.a == s.playerId && def.camMode == "first" && viewMuzzleOk) p = viewMuzzleNow;
             else { auto it = views.find(e.a); if (it != views.end() && it->second.hasMuzzle) p = it->second.muzzle; }
             if (e.a == s.playerId) viewKick = mmin(viewKick + 1.0f, 1.6f);
+            if (e.v == 3) break;       // 會飛的東西自己有外觀，不用槍口火光
             if (e.v != 3) { Tracer t; t.a = p; t.b = Vec3(e.x2, e.y2, e.z2); t.life = 0.07f; t.color = Vec3(14, 10, 5); if (tracers.size() < 64) tracers.push_back(t); }
             Flash f; f.p = p; f.life = 0.05f; f.color = Vec3(30, 22, 10); f.range = 9; if (flashes.size() < 8) flashes.push_back(f);
             if (e.a == s.playerId) shake = mmax(shake, 0.06f);
@@ -279,7 +299,71 @@ void Game::drawEntities(f32 dt, f32 alpha, f32 aspect) {
     for (auto& s : cur.shots) {
         Vec3 p((f32)(s.x - world.origin[0]), s.y, (f32)(s.z - world.origin[2])), vel(s.vx, s.vy, s.vz);
         p += vel * (alpha * simDt);
-        gfx->fxBeam(p - norm(vel) * 0.9f, p + norm(vel) * 0.3f, 0.07f, Vec3(9, 8, 6), 1);
+        GameDef::ProjLook L; if (s.type < def.proj.size()) L = def.proj[s.type];
+        const SimProj& sp = def.sim.proj[s.type < def.sim.proj.size() ? s.type : 0];
+        Vec3 dir = len2(vel) > 1e-6f ? norm(vel) : Vec3(0, 0, -1), side = norm(Vec3(-dir.z, 0, dir.x) + Vec3(1e-5f, 0, 0)), up(0, 1, 0);
+        Vec3 col = L.color; f32 z = L.size, tm = (f32)time + s.id * 0.37f;
+        auto crescent = [&](Vec3 c, f32 half, f32 tilt, f32 thick, Vec3 color) {      // 一道彎月形的劍氣：兩端往後收
+            Vec3 ax = side * mcos(tilt) + up * msin(tilt);
+            Vec3 ra[9], rb[9];
+            for (int i = 0; i < 9; i++) { f32 u = i / 8.0f * 2 - 1, back = u * u * half * 0.55f, w = thick * (1 - 0.8f * u * u); Vec3 q = c + ax * (u * half) - dir * back; ra[i] = q + dir * w; rb[i] = q - dir * w; }
+            gfx->fxRibbon(ra, rb, 9, color, 0.9f);
+        };
+        switch (L.look) {
+        case 1:           // 突刺波：一道粗的光槍，前端一團光
+            gfx->fxBeam(p - dir * (2.4f * z), p + dir * (0.8f * z), 0.34f * z, col, 0.9f);
+            gfx->fxBeam(p - dir * (1.4f * z), p + dir * (1.1f * z), 0.12f * z, col * 2.0f, 1);
+            gfx->fxSprite(p + dir * (0.8f * z), 0.55f * z, col, 0.8f, 0);
+            break;
+        case 2: crescent(p, sp.radius * z, L.tilt, 0.16f * z, col); crescent(p - dir * 0.25f, sp.radius * z * 0.8f, L.tilt, 0.07f * z, col * 2.0f); break;
+        case 3: gfx->fxBeam(p - dir * (1.1f * z), p + dir * (0.25f * z), 0.05f * z, col, 1); gfx->fxBeam(p - dir * (2.6f * z), p - dir * (0.6f * z), 0.02f * z, col * 0.5f, 0.6f); break;
+        case 4: gfx->fxBeam(p - dir * 0.5f, p + dir * 0.2f, 0.05f * z, col, 1); break;
+        case 5: case 6: {     // 地上竄出來的石筍／光柱：沿路留下幾根，越後面越矮
+            bool lightP = L.look == 6;
+            for (int k = 0; k < 5; k++) {
+                Vec3 q = p - dir * (k * 0.95f); f32 h = (lightP ? 3.4f : 1.9f) * z * (1 - k * 0.17f), w = (lightP ? 0.34f : 0.5f) * z * (1 - k * 0.12f);
+                q.y = world.height(q.x + world.origin[0], q.z + world.origin[2]);
+                Vec3 lean = side * (((s.id + k) & 1) ? 0.22f : -0.22f) * (lightP ? 0.0f : 1.0f);
+                gfx->fxBeam(q, q + (up + lean) * h, w, lightP ? col : Vec3(0.55f, 0.47f, 0.38f) * 1.4f, 0.95f - k * 0.15f);
+                if (lightP) gfx->fxBeam(q, q + up * h * 1.15f, w * 0.35f, col * 2.2f, 1);
+                else gfx->fxSprite(q + Vec3(0, 0.2f, 0), 0.9f * z, Vec3(1.3f, 1.1f, 0.9f), 0.5f, 0);
+            }
+            break; }
+        case 7: {         // 飛盾：一個自轉的圓盤
+            Vec3 ra[13], rb[13]; f32 rad = 0.42f * z;
+            for (int i = 0; i < 13; i++) { f32 an = i / 12.0f * TAU + tm * 22; Vec3 o(mcos(an), 0.12f * msin(an * 2), msin(an)); ra[i] = p + o * rad; rb[i] = p + o * (rad * 0.45f); }
+            gfx->fxRibbon(ra, rb, 13, col, 0.95f);
+            gfx->fxSprite(p, rad * 1.5f, col * 0.6f, 0.6f, 2);
+            break; }
+        case 8: {         // 箭雨：範圍內不斷落下的箭，地上一圈標出範圍
+            Rng rr((u32)(s.id * 131 + (int)(time * 14)));
+            gfx->fxSprite(p + Vec3(0, 0.15f, 0), sp.radius * 2, col * 0.35f, 0.5f, 2);
+            for (int k = 0; k < 16; k++) {
+                f32 an = rr.range(0, TAU), rd = sp.radius * msqrt(rr.f()), ph = rr.f();
+                Vec3 q = p + Vec3(msin(an) * rd, 0, mcos(an) * rd); f32 y = 9 * (1 - ph);
+                gfx->fxBeam(q + Vec3(0.12f * y, y + 1.1f, 0), q + Vec3(0.12f * y, y, 0), 0.04f, col, 0.9f);
+            }
+            break; }
+        case 9: {         // 鳳凰：一大團火加兩片往後掃的翅膀
+            f32 flap = msin(tm * 16) * 0.35f;
+            gfx->fxSprite(p, 1.5f * z, col, 0.9f, 0); gfx->fxSprite(p - dir * (0.9f * z), 1.1f * z, col * 0.7f, 0.7f, 0);
+            gfx->fxBeam(p - dir * (3.2f * z), p + dir * (0.9f * z), 0.5f * z, col * 1.4f, 0.9f);
+            for (int w = -1; w <= 1; w += 2) {
+                Vec3 ra[7], rb[7];
+                for (int i = 0; i < 7; i++) { f32 u = i / 6.0f; Vec3 q = p + side * (w * u * 1.9f * z) + up * (u * (0.6f + flap) * z) - dir * (u * u * 1.6f * z); ra[i] = q + dir * (0.5f * z * (1 - u)); rb[i] = q - dir * (0.7f * z * (1 - 0.6f * u)); }
+                gfx->fxRibbon(ra, rb, 7, col, 0.85f);
+            }
+            break; }
+        case 10: {        // 疾風／旋風：幾圈繞著前進方向轉的弧
+            for (int k = 0; k < 3; k++) {
+                Vec3 ra[9], rb[9]; f32 rad = sp.radius * z * (0.55f + 0.2f * k), ph = tm * (13 + 3 * k) + k * 2.1f;
+                for (int i = 0; i < 9; i++) { f32 an = ph + i / 8.0f * 3.6f; Vec3 o = side * mcos(an) + up * msin(an); Vec3 q = p - dir * (k * 0.5f * z) + o * rad; ra[i] = q + dir * 0.16f * z; rb[i] = q - dir * 0.16f * z; }
+                gfx->fxRibbon(ra, rb, 9, col, 0.7f);
+            }
+            gfx->fxBeam(p - dir * (1.6f * z), p + dir * (0.5f * z), 0.08f * z, col * 1.6f, 1);
+            break; }
+        default: gfx->fxBeam(p - dir * 0.9f, p + dir * 0.3f, 0.07f * z, col, 1); break;
+        }
     }
 }
 
@@ -287,6 +371,17 @@ void Game::frame(f32 dt, const PadState& padIn, int w, int h, GLuint target) {
     if (!ready || !gfx) return;
     PadState pad = padIn;
     if (bot) autopilot(pad, mclamp(dt, 0.0f, 0.1f));
+    if (def.jumpSprint && !bot) {          // 移動中按住跳躍鍵＝衝刺；很快放開才是跳
+        bool jh = (pad.held & BTN_JUMP) != 0, moving = pad.moveX * pad.moveX + pad.moveY * pad.moveY > 0.04f;
+        pad.pressed &= (u16)~BTN_JUMP; pad.held &= (u16)~BTN_JUMP;
+        if (jh) {
+            if (jumpHeld < 0) { jumpHeld = 0; jumpDash = false; if (!moving) { pad.pressed |= BTN_JUMP; jumpDash = true; jumpHeld = 1; } }
+            else jumpHeld += dt;
+            if (moving && jumpHeld >= 0.17f) jumpDash = true;
+            if (jumpDash && moving && jumpHeld >= 0.17f) pad.held |= BTN_SPRINT;
+        } else { if (jumpHeld >= 0 && !jumpDash) pad.pressed |= BTN_JUMP; jumpHeld = -1; }
+        if (pad.held & BTN_GUARD) pad.held &= (u16)~BTN_SPRINT;
+    }
     dt = mclamp(dt, 0.0f, 0.1f);
     time += dt;
     const f32 aspect = (f32)w / (f32)mmax(h, 1), simDt = 1.0f / def.sim.tickRate;
@@ -360,6 +455,7 @@ void Game::frame(f32 dt, const PadState& padIn, int w, int h, GLuint target) {
         if (s.life <= 0) { sparks[i] = sparks.back(); sparks.pop_back(); continue; }
         s.p += s.v * dt; s.v.y -= s.gravity * dt;
         f32 k = s.life / s.max;
+        if (s.flat) { gfx->fxGround(s.p, s.size * (1 + s.grow * (1 - k)), s.color, k, s.shape); continue; }
         gfx->fxSprite(s.p, s.grow > 0 ? s.size * (1 + s.grow * (1 - k)) : s.size * (0.4f + 0.6f * k), s.color, k, s.shape);
         i++;
     }
@@ -405,7 +501,7 @@ void Game::frame(f32 dt, const PadState& padIn, int w, int h, GLuint target) {
     if (me) hud.hp = me->hp;
     hud.kills = cur.kills; hud.combo = cur.combo; hud.wave = cur.wave; hud.alive = cur.alive; hud.ammo = cur.ammo; hud.mag = cur.mag; hud.goal = def.sim.goal; hud.time = cur.time; hud.timeLimit = def.sim.timeLimit;
     hud.reloading = cur.reloading ? 1.0f : 0.0f; hud.shooter = def.sim.arch[def.playerArch].shooter ? 1 : 0;
-    hud.objective = def.sim.objective == "survive" ? 1 : def.sim.objective == "clear" ? 2 : 0;
+    hud.objective = def.sim.objective == "survive" ? 1 : def.sim.objective == "clear" ? 2 : def.sim.objective == "endless" ? 3 : 0;
     if (started && hud.state == 3) hud.state = 0;
     if (cur.won) hud.state = 1; else if (cur.lost) hud.state = 2;
 }

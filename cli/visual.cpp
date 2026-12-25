@@ -323,7 +323,7 @@ int cmdFly(const Args& a) {
 // ---------------------------------------------------------------- run
 int cmdRun(const Args& a) {
     if (a.pos.empty()) {
-        printf("用法：mooso run <game.json> [--bot] [--seconds 30] [--script 腳本.json] [--out 資料夾] [--shots 4] [--tier 0-3] [--size 1280x720] [--fps 60] [--json]\n"
+        printf("用法：mooso run <game.json> [--hero 名字] [--bot] [--seconds 30] [--script 腳本.json] [--out 資料夾] [--shots 4] [--tier 0-3] [--size 1280x720] [--fps 60] [--json]\n"
                "  不開視窗跑一場，印出結果與效能，並把截圖存到 --out。\n"
                "  --bot：自動操作（自己找敵人打），用來確認這個遊戲玩得通、贏得了。\n"
                "  --script：照腳本操作。腳本是一個陣列，每一步可以有：\n"
@@ -356,6 +356,13 @@ int cmdRun(const Args& a) {
     double t0 = nowMs();
     if (!game.load(&g, packJ.dump(), &err)) { printf("錯誤：%s\n", err.c_str()); return 1; }
     double loadMs = nowMs() - t0;
+    if (a.has("hero")) {              // --hero 名字或第幾位（從 1 算）
+        std::string hn = a.get("hero", ""); int k = -1;
+        for (size_t i = 0; i < game.def.heroes.size(); i++) if (game.def.sim.arch[game.def.heroes[i]].name == hn) k = (int)i;
+        if (k < 0 && !hn.empty() && hn[0] >= '1' && hn[0] <= '9') k = atoi(hn.c_str()) - 1;
+        if (k < 0 || k >= (int)game.def.heroes.size()) { printf("錯誤：沒有可以選的角色 %s\n", hn.c_str()); return 1; }
+        game.setHero(k);
+    }
     Target tg; tg.make(W, H);
     std::string out = a.get("out", "out");
     bool quiet = a.has("json");
@@ -398,6 +405,7 @@ int cmdRun(const Args& a) {
             printf("[%s] 時間 %.1f 秒　血 %.0f%%　擊破 %d　連擊 %d　場上敵人 %d　第 %d 波", st["say"].str().c_str(), h.time, h.hp * 100, h.kills, h.combo, h.alive, h.wave + 1);
             if (h.shooter) printf("　彈藥 %d/%d", h.ammo, h.mag);
             if (p) printf("　位置 (%.1f, %.1f, %.1f)　朝向 %.0f°", p->x, p->y, p->z, p->yaw / DEG);
+            if (p && p->state == S_ATTACK && p->move >= 0) printf("　招式 %s（%.2f 秒）", game.sim.def->moves[p->move].name.c_str(), p->moveT);
             printf("\n");
         }
     }
@@ -414,7 +422,7 @@ int cmdRun(const Args& a) {
         printf("%s\n", j.dump(1).c_str());
     } else {
         char goal[64] = "";
-        if (h.objective == 0) snprintf(goal, sizeof goal, "／目標 %d", h.goal); else if (h.objective == 1) snprintf(goal, sizeof goal, "（目標：撐過 %.0f 秒）", h.timeLimit); else snprintf(goal, sizeof goal, "（目標：全部打倒）");
+        if (h.objective == 0) snprintf(goal, sizeof goal, "／目標 %d", h.goal); else if (h.objective == 1) snprintf(goal, sizeof goal, "（目標：撐過 %.0f 秒）", h.timeLimit); else if (h.objective == 3) snprintf(goal, sizeof goal, "（沒有終點，看能擊破幾個）"); else snprintf(goal, sizeof goal, "（目標：全部打倒）");
         printf("結果：%s　擊破 %d%s　時間 %.1f 秒　血 %.0f%%　場上還有 %d 個敵人\n", h.state == 1 ? "勝利" : h.state == 2 ? "失敗" : "還在進行", h.kills, goal, h.time, h.hp * 100, h.alive);
         printf("效能：%d 格，平均 %.2f ms（最慢 %.2f ms）；規則 %.3f ms、動畫 %.3f ms；最多 %d 個角色（畫出 %d 個）、%d 個三角形\n", nf, acc / mmax(nf, 1), worst, accSim / mmax(nf, 1), accAnim / mmax(nf, 1), maxEnts, maxDrawn, maxTris);
         printf("環境：%dx%d、畫質 %d、%s；載入 %.0f ms，開始前共 %.0f ms%s\n", W, H, tier, eglRendererName(), loadMs, startMs, glerr ? "　※ 有 OpenGL 錯誤" : "");

@@ -24,7 +24,7 @@
 
 **2. 動作和射擊共用一套規則**
 
-近身連段（輕接重變招）、防禦與破防、浮空、擊倒、閃避、衝擊波；槍械、彈匣、瞄準、後座力、命中即時判定或飛行子彈。
+近身連段（輕接重變招、重攻擊追加）、防禦與破防、浮空、擊倒、閃避、抓摔、閃到背後、範圍爆發、各種路徑的飛行物；槍械、彈匣、瞄準、後座力、命中即時判定或飛行子彈。
 敵人會包圍、輪流出手、防禦、逃跑、吆喝、跳起來攻擊。規則固定每秒 30 步、結果可以重現，瀏覽器和伺服器跑的是同一份程式。
 
 **3. 光影**
@@ -38,7 +38,8 @@ HDR 線性流程：二到四層陽光陰影（依畫質）、聚光燈陰影、�
   `export server`：Ubuntu 上的單一執行檔，提供網頁、世界串流、排行榜、多人連線。
 - 世界切成一塊塊、分遠近層級，前端邊走邊向後端要資料；沒有載入畫面，也沒有場景切換。
 
-細節：`build/mooso describe <pack|character|motion|world|deploy|verify>`，或直接讀 `docs/`。
+文件：[開發教學](docs/tutorial.md)、[原理](docs/principles.md)；各主題的欄位用
+`build/mooso describe <tutorial|principles|pack|character|motion|world|deploy|verify>` 查，或直接讀 `docs/`。
 
 ## 量到的數字
 
@@ -59,7 +60,7 @@ HDR 線性流程：二到四層陽光陰影（依畫質）、聚光燈陰影、�
 - 多人：兩個瀏覽器連同一台伺服器，伺服器每步 0.09 ms，每人每秒約 47 KB（60 個角色）。
 - 前端：`mooso.wasm` 0.8 MB、`mooso.js` 64 KB。伺服器執行檔 2.5 MB，靜態連結。
 
-測試：`build/mooso-tests examples`（285 項）。
+測試：`build/mooso-tests examples`（352 項）。
 
 ## 目錄
 
@@ -75,7 +76,7 @@ HDR 線性流程：二到四層陽光陰影（依畫質）、聚光燈陰影、�
     cli/            mooso 指令
     runtime/web     編好的 mooso.wasm（匯出時會複製）
     tools/          webtest.py（無頭 Chrome 測試）、nomenshell.py（本機仿 Nomen 房間外框）
-    examples/       action（風原破陣）、shooter（夜勤）
+    examples/       action（風原破陣）、shooter（夜勤）、musou（銀槍無雙：五位可以換的武將）
     docs/           mooso describe 讀的文件
 
 改了 `engine/` 之後要重編瀏覽器前端：`scripts/build-web.sh`（需要 wasi-sdk，位置用 `WASI_SDK` 指定，
@@ -89,4 +90,5 @@ HDR 線性流程：二到四層陽光陰影（依畫質）、聚光燈陰影、�
 - 碰撞只有角色、地形和方塊；沒有剛體物理、沒有布料（披風是用骨頭擺的）。
 - 多人是合作模式，瀏覽器沒有做本地預測，網路延遲高時操作會跟著延遲。
 - Nomen Land 版是單人加排行榜；房間裡的多人對戰還沒做。
-- 還沒驗證：真的手機、Safari、內建顯示卡、公開網路上的伺服器、實際上傳到 Nomen Land。
+- 換角色（`player.choices`）只有單機支援，連線模式還不行。
+- 還沒驗證：真的手機、Safari、內建顯示卡、公開網路上的伺服器。

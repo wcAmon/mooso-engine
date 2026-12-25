@@ -490,34 +490,55 @@
     var cBar = el('div', 'height:100%;width:0;background:#e9c46a;transition:width .15s');
     cBarBox.appendChild(cBar);
     var cBtn = el('button', 'pointer-events:auto;font:600 17px ' + font + ';padding:12px 34px;border-radius:6px;border:1px solid rgba(255,255,255,.7);background:rgba(255,255,255,.14);color:#fff;cursor:pointer');
-    [cTitle, cText, cBarBox, cBtn].forEach(function (e) { cover.appendChild(e); });
+    var cPick = el('div', 'display:none;flex-wrap:wrap;justify-content:center;gap:8px;max-width:640px;pointer-events:auto');
+    [cTitle, cText, cPick, cBarBox, cBtn].forEach(function (e) { cover.appendChild(e); });
+    var moves = el('div', 'position:absolute;left:18px;top:74px;max-width:min(430px,78vw);max-height:calc(100% - 150px);overflow:hidden;padding:12px 16px;border-radius:8px;background:rgba(6,8,12,.72);color:#fff;font:13px ' + font + ';line-height:1.7;display:none;white-space:pre-line;z-index:3');
+    var heroTag = el('div', 'pointer-events:auto;cursor:pointer;position:absolute;left:18px;bottom:40px;font:600 14px ' + font + ';letter-spacing:.1em;text-shadow:0 1px 3px #000;display:none');
+    layer.appendChild(moves); layer.appendChild(heroTag);
+    var onHeroTag = null; heroTag.addEventListener('click', function (e) { e.stopPropagation(); if (onHeroTag) onHeroTag(); });
     root.appendChild(cover);
     var prev = {}, bannerT = 0, comboT = 0, onButton = null;
     cBtn.addEventListener('click', function (e) { e.stopPropagation(); if (onButton) onButton(); });
-    cover.addEventListener('click', function () { if (onButton && cBtn.style.display !== 'none') onButton(); });
+    cover.addEventListener('click', function (e) { if (cPick.contains(e.target)) return; if (onButton && cBtn.style.display !== 'none') onButton(); });
     function set(e, k, v) { if (prev[k] !== v) { prev[k] = v; e.textContent = v; } }
     function fmtTime(s) { s = Math.max(0, Math.ceil(s)); var m = (s / 60) | 0, r = s % 60; return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r; }
     return {
       layer: layer,
       cover: function (title, text, bar, button, fn) {
         cover.style.display = 'flex';
-        cTitle.textContent = title || ''; cText.textContent = text || '';
+        cTitle.textContent = title || ''; cText.textContent = text || ''; cPick.style.display = 'none';
         cBarBox.style.display = bar == null ? 'none' : 'block'; if (bar != null) cBar.style.width = Math.round(clamp(bar, 0, 1) * 100) + '%';
         cBtn.style.display = button ? 'inline-block' : 'none'; cBtn.textContent = button || '';
         onButton = fn || null;
       },
-      uncover: function () { cover.style.display = 'none'; onButton = null; },
+      uncover: function () { cover.style.display = 'none'; onButton = null; cPick.style.display = 'none'; },
+      // 選角：list＝[{label, role, tip, color}]，cur＝現在第幾位，fn(k)＝選了第 k 位；list 是空的就收起來
+      picker: function (list, cur, fn) {
+        cPick.textContent = ''; cPick.style.display = list && list.length > 1 ? 'flex' : 'none';
+        (list || []).forEach(function (hh, k) {
+          var on = k === cur, b = el('button', 'font:600 14px ' + font + ';min-width:104px;padding:9px 10px;border-radius:6px;cursor:pointer;color:#fff;text-align:center;border:1px solid ' + (on ? hh.color : 'rgba(255,255,255,.3)') + ';background:' + (on ? 'rgba(255,255,255,.2)' : 'rgba(255,255,255,.06)'));
+          b.innerHTML = '<div style="font-size:16px;letter-spacing:.14em"></div><div style="font-size:11px;font-weight:400;opacity:.8;margin-top:2px"></div>';
+          b.firstChild.textContent = (k + 1) + '　' + hh.label; b.firstChild.style.color = hh.color; b.lastChild.textContent = hh.role;
+          b.addEventListener('click', function (e) { e.stopPropagation(); fn(k); });
+          cPick.appendChild(b);
+        });
+      },
+      setHero: function (hh) { heroTag.style.display = hh ? 'block' : 'none'; if (hh) { heroTag.textContent = hh.label + '　' + hh.role; heroTag.style.color = hh.color; } },
+      onHeroTag: function (fn) { onHeroTag = fn; },
+      showMoves: function (text) { moves.style.display = text ? 'block' : 'none'; moves.textContent = text || ''; },
+      movesShown: function () { return moves.style.display !== 'none'; },
       covered: function () { return cover.style.display !== 'none'; },
+      setText: function (t) { cText.textContent = t || ''; },
       banner: function (text) { banner.textContent = text; banner.style.opacity = 1; bannerT = 2.2; },
       setInfo: function (i) { info = i; cross.style.display = i.shooter ? 'block' : 'none'; ammo.style.display = i.shooter ? 'block' : 'none'; },
       showDebug: function (on) { debug.style.display = on ? 'block' : 'none'; },
       // 觸控模式：右下角是按鈕，彈藥數改放到左下角血條上面
-      setTouch: function (on) { ammo.style.right = on ? 'auto' : '22px'; ammo.style.left = on ? '18px' : 'auto'; ammo.style.bottom = on ? '42px' : '22px'; },
+      setTouch: function (on) { heroTag.style.bottom = on ? '64px' : '40px'; ammo.style.right = on ? 'auto' : '22px'; ammo.style.left = on ? '18px' : 'auto'; ammo.style.bottom = on ? '42px' : '22px'; },
       update: function (h, dt, dbgText) {
         var hp = clamp(h[HUD.hp], 0, 1), k = Math.round(hp * 200);
         if (prev.hp !== k) { prev.hp = k; hpBar.style.transform = 'scaleX(' + hp.toFixed(3) + ')'; hpBar.style.background = hp < 0.3 ? 'linear-gradient(#ff8a6a,#c0392b)' : 'linear-gradient(#7fe07a,#2f9e3a)'; }
         var o = h[HUD.objective] | 0, kills = h[HUD.kills] | 0, goal = h[HUD.goal] | 0, alive = h[HUD.alive] | 0;
-        set(obj, 'obj', o === 1 ? '撐到時間結束　擊破 ' + kills : o === 2 ? '清除所有敵人　剩 ' + alive : '擊破 ' + kills + ' / ' + goal);
+        set(obj, 'obj', o === 3 ? '擊破 ' + kills : o === 1 ? '撐到時間結束　擊破 ' + kills : o === 2 ? '清除所有敵人　剩 ' + alive : '擊破 ' + kills + ' / ' + goal);
         var tl = h[HUD.timeLimit];
         set(timer, 'timer', tl > 0 ? fmtTime(tl - h[HUD.time]) : '');
         var c = h[HUD.combo] | 0;
@@ -685,12 +706,46 @@
       hud.setTouch(true);
       if (begun && !ended) input.showTouch(true);
     }, true);
+    // 可以選的角色：名字、定位、招式表，從遊戲包的 archetypes 讀
+    var heroes = (info.heroes || []).map(function (name) {
+      var a = (pack.archetypes || []).filter(function (x) { return x.name === name; })[0] || {}, mv = a.moves || {}, lines = [];
+      (a.heavy || []).forEach(function (c, i) {
+        var keys = new Array(i + 1).join('輕 ') + '重', id = c, guard = 0;
+        while (id && mv[id] && guard++ < 6) { lines.push(keys + '　' + (mv[id].title || id) + (mv[id].note ? '：' + mv[id].note : '')); keys = keys.replace(/[輕重 ]/g, '　').slice(0, -1) + '＋重'; id = mv[id].next; }
+      });
+      return { name: name, label: a.label || name, role: a.role || '', tip: a.tip || '', color: a.trail || '#fff', moves: lines.join('\n') };
+    });
+    if (!heroes.some(function (hh) { return hh.role || hh.moves; }) || heroes.every(function (hh) { return !hh.role; }) && heroes.length < 2) heroes = [];      // 沒有寫 label／role 的遊戲包照舊
+    var heroK = info.hero | 0;
+    function movesText() { var hh = heroes[heroK]; return hh ? hh.label + '　' + hh.role + '\n' + hh.moves + '\n\n' + (touchDevice ? '' : 'Tab 收起　') + (heroes.length > 1 ? '數字鍵 1–' + heroes.length + ' 換人' : '') : ''; }
+    function setHero(k) {
+      if (!(k >= 0 && k < heroes.length)) return;
+      heroK = k; X.mooso_set(7, k); api.hero = k; hud.setHero(heroes[k]);
+      if (hud.movesShown()) hud.showMoves(movesText());
+      if (hud.covered() && !ended) { hud.picker(heroes, heroK, setHero); hud.setText(hint()); } else if (begun) hud.banner(heroes[k].label);
+    }
+    if (heroes.length) hud.setHero(heroes[heroK]);
+    hud.onHeroTag(function () { if (touchDevice) pause(); else if (begun) hud.showMoves(hud.movesShown() ? '' : movesText()); });
+    global.addEventListener('keydown', function (e) {
+      if (!heroes.length || ended || remote) return;
+      var m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+      if (m && +m[1] <= heroes.length && heroes.length > 1) { setHero(+m[1] - 1); e.preventDefault(); }
+      else if (e.code === 'Tab') { e.preventDefault(); if (begun) hud.showMoves(hud.movesShown() ? '' : movesText()); }
+    });
+    function heroHint() {
+      var hh = heroes[heroK], t = hh ? hh.label + '：' + hh.tip + '\n' : '';
+      if (touchDevice) return t + '左邊拖曳移動（推到底衝刺），右邊拖曳轉鏡頭\n點左下角的名字可以換人、看招式' + (begun && hh ? '\n\n' + hh.moves : '');
+      var km = (pack.controls || {}).keys || {}, guard = km.ShiftLeft === 'guard' ? 'Shift' : 'F';
+      return t + 'WASD 移動　滑鼠轉鏡頭　左鍵輕攻擊　右鍵重攻擊\n' + (info.jumpSprint ? '空白鍵跳（移動中按住＝衝鋒）　' + guard + ' 防禦' : '空白鍵跳　Shift 衝刺　' + guard + ' 防禦　Q 閃避') +
+        '\n' + (heroes.length > 1 ? '數字鍵 1–' + heroes.length + ' 換人　' : '') + 'Tab 招式表　Esc 暫停';
+    }
     function hint() {
+      if (heroes.length) return heroHint();
       if (touchDevice) return info.shooter ? '左邊拖曳移動，右邊拖曳轉向\n按住「射擊」開火，「瞄準」可以縮小準星' : '左邊拖曳移動（推到底衝刺），右邊拖曳轉鏡頭\n輕 → 輕 → 重 可以接出不同的招式';
       return info.shooter ? 'WASD 移動　滑鼠轉向　左鍵射擊　右鍵瞄準\nR 換彈　空白鍵跳　Shift 衝刺　Esc 暫停'
         : 'WASD 移動　滑鼠轉鏡頭　左鍵輕攻擊　右鍵重攻擊\n空白鍵跳　Shift 衝刺　F 防禦　Q 閃避　E 特殊技　Esc 暫停';
     }
-    function pause() { if (!begun || ended) return; paused = true; input.setActive(false); hud.cover('暫停', hint(), null, '繼續', function () { input.lock(); if (touchDevice || !canvas.requestPointerLock) resume(); }); }
+    function pause() { if (!begun || ended) return; paused = true; input.setActive(false); hud.cover('暫停', hint(), null, '繼續', function () { input.lock(); if (touchDevice || !canvas.requestPointerLock) resume(); }); if (!remote) hud.picker(heroes, heroK, setHero); }
     function resume() { paused = false; input.setActive(true); hud.uncover(); audio.resume(); canvas.focus(); }
     function begin() {
       begun = true; paused = false; ended = false;
@@ -763,7 +818,7 @@
       var state = h[HUD.state] | 0;
       if (!begun && !api.bot) {
         if (state === 3) hud.cover(info.title, '正在準備場景…', 0.92 + 0.06 * h[HUD.loading], null);
-        else if (!frame.offered) { frame.offered = true; hud.cover(info.title, hint(), null, touchDevice ? '開始' : '點一下開始', begin); }
+        else if (!frame.offered) { frame.offered = true; hud.cover(info.title, hint(), null, touchDevice ? '開始' : '點一下開始', begin); if (!remote) hud.picker(heroes, heroK, setHero); }
       } else if ((state === 1 || state === 2) && !ended) {
         ended = true; input.setActive(false);
         if (document.exitPointerLock && document.pointerLockElement) document.exitPointerLock();
@@ -779,6 +834,7 @@
     }
     global.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', function () { if (document.hidden && begun && !ended && !remote) pause(); lastT = performance.now(); });
+    try { var hq = /[?&]hero=(\d)/.exec(global.location.search || ''); if (hq && heroes.length) setHero(+hq[1] - 1); } catch (e) {}
     try { if (/[?&]bot=1\b/.test(global.location.search || '')) { api.setBot(true); begun = true; hud.uncover(); if (netApi) netApi.start(); } } catch (e) {}
     // 飛越測試：?fly=每秒幾公尺[&flyYaw=度][&flyAbove=離地幾公尺]。鏡頭直線飛過世界，量串流跟不跟得上（結果在 __mooso.stats 的 flyDist／flyHoles／flyMaxPending）
     try {
