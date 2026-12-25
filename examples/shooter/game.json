@@ -1,0 +1,70 @@
+{
+  "title": "夜勤", "mode": "shooter", "seed": 5, "flashlight": {"power": 26, "range": 28, "spread": 0.62, "color": "#fff1dc"},
+  "world": {
+    "seed": 11, "extent": 1024, "chunk": 64, "levels": 4,
+    "terrain": {"amplitude": 6, "scale": 300, "octaves": 4},
+    "zones": [
+      {"name": "night", "ground": "#39422c", "ground2": "#454a33", "rock": "#4c4a46", "groundKind": "grass",
+       "env": {"sunAngle": [220, 28], "sun": 0.22, "sunColor": "#9db4ff", "zenith": "#060a14", "horizon": "#141c2a", "sky": 0.06, "ambient": 0.12, "fog": 0.012, "fogColor": "#0b1018", "cloud": 0.5, "exposure": 1.3, "bloom": 0.1},
+       "scatter": [{"prop": {"type": "pine"}, "density": 0.004, "clump": 80}, {"prop": {"type": "rock"}, "density": 0.002}]},
+      {"name": "ward", "env": {"sun": 0.0, "sky": 0.015, "ambient": 0.06, "gi": 1.25, "fog": 0.0028, "fogColor": "#080b0f", "exposure": 1.0, "bloom": 0.1, "shafts": 0.06, "contrast": 1.06}}
+    ],
+    "structures": [
+      {"type": "rooms", "at": [-30, -30], "zone": "ward", "cell": 3, "height": 3.2,
+       "wall": "#aab3b0", "floor": "#7f8a8c", "lampColor": "#fff1d6", "lampPower": 52,
+       "grid": [
+         "####################",
+         "#S....#..1..#......#",
+         "#..L..D..L..D...L.2#",
+         "#.....#.....#..M...#",
+         "###D#####D#####D####",
+         "#.....#.....#......#",
+         "#..l..D..C..D..L.3.#",
+         "#.1...#..B..#......#",
+         "###D#####D#####D####",
+         "#..........P.......#",
+         "#..L...2...P...l..3#",
+         "#..........P.......#",
+         "####################"]}
+    ]
+  },
+  "characters": {
+    "operator": { "detail": 1,
+      "body": {"height": 1.8, "build": 0.55}, "skin": "#b98d6c", "hair": {"style": "short", "color": "#2a2018"},
+      "outfit": [
+        {"type": "shirt", "color": "#4a5340", "sleeve": "long"}, {"type": "pants", "color": "#3d4436"},
+        {"type": "boots", "color": "#1f1c1a", "height": 0.4}, {"type": "vest", "color": "#2b2f2a", "material": "leather"},
+        {"type": "gloves", "color": "#1c1c1c"}, {"type": "belt", "color": "#1f1c1a"}],
+      "weapons": [{"type": "rifle", "color": "#3b4046", "accent": "#2c2f33", "light": "#fff1dc"}] },
+    "husk": { "detail": 1,
+      "body": {"height": 1.78, "build": 0.3, "shoulders": 0.92, "arms": 1.08}, "skin": "#9aa79a", "hair": {"style": "bald"},
+      "outfit": [
+        {"type": "tunic", "color": "#b9c1b4", "sleeve": "short", "length": 0.55}, {"type": "pants", "color": "#6f7770"}, {"type": "wraps", "color": "#c9cfc2"}] },
+    "brute": { "detail": 1,
+      "body": {"height": 2.05, "build": 0.95, "shoulders": 1.25, "belly": 0.4}, "skin": "#8f9a8c", "hair": {"style": "bald"},
+      "outfit": [
+        {"type": "vest", "color": "#4a4f47"}, {"type": "pants", "color": "#3a3f3a"}, {"type": "boots", "color": "#1c1c1c"}, {"type": "mask", "color": "#d7d9d2"}] }
+  },
+  "projectiles": [
+    {"name": "bullet", "hitscan": true, "speed": 300, "life": 0.4, "damage": 16, "knock": 1.6, "spread": 0.012},
+    {"name": "spit", "speed": 16, "gravity": 4, "life": 2.5, "radius": 0.25, "damage": 9, "knock": 1.5}
+  ],
+  "archetypes": [
+    {"name": "operator", "character": "operator", "style": "rifle", "hero": true, "shooter": true, "hp": 120, "run": 4.6,
+     "weapons": [{"name": "rifle", "projectile": "bullet", "rate": 9, "mag": 30, "reload": 1.7, "recoil": 1.0}],
+     "moves": {"melee": {"damage": 22, "knock": 5}}},
+    {"name": "husk", "character": "husk", "style": "unarmed", "hp": 48, "run": 3.9, "walk": 1.1, "attackEvery": 1.6, "sight": 22, "shoutChance": 0.1,
+     "ai": ["light1", "light2", "heavy1"], "moves": {"light1": {"damage": 8}, "light2": {"damage": 8}, "heavy1": {"damage": 14, "knock": 4}}},
+    {"name": "brute", "character": "brute", "style": "unarmed", "hp": 260, "run": 2.6, "mass": 2.2, "attackEvery": 2.2, "sight": 26, "score": 5,
+     "ai": ["heavy1", "heavy2"], "moves": {"heavy1": {"damage": 24, "knock": 6, "flags": ["knockdown"]}, "heavy2": {"damage": 28, "knock": 7, "flags": ["knockdown"]}}}
+  ],
+  "engage": 3,
+  "spawns": [
+    {"archetype": "husk", "marker": "1", "count": 3, "interval": 0.5},
+    {"archetype": "husk", "marker": "2", "count": 4, "interval": 0.8, "start": 4},
+    {"archetype": "brute", "marker": "3", "count": 1, "start": 8}
+  ],
+  "objective": {"type": "clear"},
+  "player": {"archetype": "operator", "yaw": 90},
+  "camera": {"mode": "first", "fov": 72}
+}

@@ -1,0 +1,6 @@
+/toolchain/
+/build/
+/dist/
+/out/
+*.o
+__pycache__/

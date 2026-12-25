@@ -1,0 +1,88 @@
+{
+  "title": "風原破陣", "mode": "action", "seed": 3,
+  "world": {
+    "seed": 7, "extent": 4096, "chunk": 64, "levels": 6,
+    "terrain": {"amplitude": 34, "scale": 420, "ridged": 0.35, "octaves": 5},
+    "zones": [
+      {"name": "plains", "ground": "#6f7f3c", "ground2": "#8a8748", "rock": "#7d776c", "groundKind": "grass",
+       "env": {"sunAngle": [130, 42], "fog": 0.0022, "cloud": 0.45},
+       "scatter": [
+         {"prop": {"type": "tree"}, "density": 0.0035, "clump": 90, "scale": [0.8, 1.4]},
+         {"prop": {"type": "bush"}, "density": 0.006, "clump": 40},
+         {"prop": {"type": "rock"}, "density": 0.0015, "scale": [0.5, 1.8]},
+         {"prop": {"type": "grass"}, "density": 0.05, "clump": 25}
+       ]},
+      {"name": "dunes", "ground": "#c9a868", "ground2": "#b48e55", "rock": "#9a7f5f", "groundKind": "sand", "amplitude": 0.55, "roughness": 0.6,
+       "env": {"sunAngle": [150, 58], "sun": 7.5, "fog": 0.0034, "fogColor": "#d9c7a3", "horizon": "#d8cdb4", "cloud": 0.12, "exposure": 0.92},
+       "scatter": [
+         {"prop": {"type": "rock", "color": "#a58a66"}, "density": 0.0012, "scale": [0.6, 2.4]},
+         {"prop": {"type": "bush", "leaf": "#8a8a4a"}, "density": 0.0016, "clump": 60, "scale": [0.5, 0.9]}
+       ]},
+      {"name": "highland", "ground": "#e4e9ee", "ground2": "#c9d2da", "rock": "#6c7178", "groundKind": "snow", "amplitude": 1.7, "roughness": 1.3,
+       "env": {"sunAngle": [115, 24], "sun": 4.2, "sunColor": "#ffe2c4", "zenith": "#35506e", "horizon": "#b9c6d2", "fog": 0.0048, "fogColor": "#c3ccd6", "cloud": 0.7, "bloom": 0.16},
+       "scatter": [
+         {"prop": {"type": "pine"}, "density": 0.005, "clump": 110, "scale": [0.8, 1.5]},
+         {"prop": {"type": "rock", "color": "#7a7f86"}, "density": 0.0022, "scale": [0.6, 2.2]}
+       ]}
+    ],
+    "regions": [
+      {"zone": "dunes", "at": [1850, 1480], "radius": 780, "blend": 420},
+      {"zone": "highland", "at": [3050, 2460], "radius": 820, "blend": 460}
+    ],
+    "flatten": [{"at": [0, -20], "radius": 60, "blend": 40}],
+    "structures": [{"type": "camp", "at": [0, -110], "radius": 24}],
+    "spawn": [0, 0]
+  },
+  "characters": {
+    "general": { "detail": 2,
+      "body": {"height": 1.82, "build": 0.6, "shoulders": 1.08}, "skin": "#d9b596", "hair": {"style": "topknot", "color": "#1b1512"},
+      "outfit": [
+        {"type": "robe", "color": "#ecebe6", "trim": "#c8a24a", "length": 0.8, "sleeve": "long"},
+        {"type": "pants", "color": "#d9d6cc"}, {"type": "boots", "color": "#3b2f29", "height": 0.55},
+        {"type": "cuirass", "color": "#c3cbd4", "length": 0.75}, {"type": "pauldrons", "color": "#c3cbd4"},
+        {"type": "bracers", "material": "steel", "color": "#c3cbd4"}, {"type": "sash", "color": "#9c2b22"},
+        {"type": "cape", "color": "#f2f0ea", "lining": "#9c2b22", "length": 0.5}],
+      "weapons": [{"type": "spear", "length": 2.5}] },
+    "grunt": { "detail": 0,
+      "body": {"height": 1.72, "build": 0.5}, "skin": "#c99f7e", "hair": {"style": "short"},
+      "outfit": [
+        {"type": "tunic", "color": "#6f7a4f", "sleeve": "short", "length": 0.3}, {"type": "pants", "color": "#4b4436"},
+        {"type": "boots", "color": "#2f2620"}, {"type": "vest", "color": "#5b4030"},
+        {"type": "helmet", "color": "#7e8690", "material": "rust"}, {"type": "belt"}],
+      "weapons": [{"type": "sword", "length": 0.8}] },
+    "captain": { "detail": 1,
+      "body": {"height": 1.9, "build": 0.8, "shoulders": 1.15}, "skin": "#b98d6c", "hair": {"style": "bald"},
+      "outfit": [
+        {"type": "tunic", "color": "#5a2a26", "sleeve": "long", "length": 0.4}, {"type": "pants", "color": "#2c2a28"},
+        {"type": "boots", "color": "#1f1a17", "height": 0.5}, {"type": "cuirass", "color": "#4a4d52"},
+        {"type": "pauldrons", "color": "#4a4d52"}, {"type": "helmet", "color": "#4a4d52"}, {"type": "greaves", "color": "#4a4d52"}],
+      "weapons": [{"type": "sword", "length": 1.0}, {"type": "shield", "hand": "L"}] }
+  },
+  "projectiles": [{"name": "wave", "speed": 22, "life": 0.7, "radius": 0.9, "damage": 18, "knock": 5, "pierce": 20}],
+  "archetypes": [
+    {"name": "general", "character": "general", "style": "spear", "hero": true, "hp": 1500,
+     "moves": {
+       "light6": {"damage": 22, "knock": 6, "flags": ["knockdown"]},
+       "heavy1": {"damage": 20, "flags": ["guardBreak"], "knock": 5},
+       "heavy2": {"damage": 18, "launch": 8.5, "knock": 1},
+       "heavy3": {"damage": 12, "knock": 2, "next": "heavy4"},
+       "heavy4": {"damage": 26, "knock": 7, "flags": ["guardBreak", "knockdown"]},
+       "dash_attack": {"damage": 20, "knock": 6, "flags": ["knockdown"]},
+       "jump_attack": {"damage": 24, "knock": 4, "flags": ["knockdown"]}
+     }},
+    {"name": "grunt", "character": "grunt", "style": "sword", "hp": 30, "run": 3.6, "attackEvery": 3.2, "guardChance": 0.12, "fleeBelow": 0.35, "shoutChance": 0.06, "leapChance": 0.2, "leap": "jump_attack",
+     "ai": ["light1", "light2", "heavy1"], "moves": {"light1": {"damage": 5}, "light2": {"damage": 5}, "heavy1": {"damage": 9, "knock": 4}, "jump_attack": {"damage": 10, "knock": 4}}},
+    {"name": "captain", "character": "captain", "style": "shield", "hp": 220, "run": 3.0, "mass": 1.6, "guardChance": 0.55, "attackEvery": 2.0, "score": 5,
+     "ai": ["light1", "light3", "bash"], "moves": {"light1": {"damage": 12}, "light3": {"damage": 15, "knock": 4}, "bash": {"damage": 10, "knock": 7, "flags": ["knockdown"]}}}
+  ],
+  "spawns": [
+    {"archetype": "grunt", "at": [0, -26], "radius": 16, "count": 60, "interval": 0.05, "maxAlive": 60},
+    {"archetype": "captain", "at": [0, -34], "radius": 5, "count": 1},
+    {"archetype": "grunt", "wave": 1, "at": [0, -46], "radius": 22, "count": 90, "interval": 0.08, "maxAlive": 90},
+    {"archetype": "captain", "wave": 1, "at": [0, -52], "radius": 6, "count": 2, "interval": 0.3},
+    {"archetype": "grunt", "wave": 2, "at": [0, -60], "radius": 26, "count": 160, "interval": 0.12, "maxAlive": 120},
+    {"archetype": "captain", "wave": 2, "at": [0, -70], "radius": 8, "count": 3, "interval": 0.3}
+  ],
+  "objective": {"type": "defeat", "goal": 120},
+  "player": {"archetype": "general", "at": [0, 0], "yaw": 0}
+}
