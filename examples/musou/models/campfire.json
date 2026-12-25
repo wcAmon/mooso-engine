@@ -86,8 +86,8 @@
       "sides": 8,
       "segments": 5,
       "at": [0, 0.1, 0],
-      "color": "#ff9a3c",
-      "glow": 9,
+      "color": "#ff7a1e",
+      "glow": 3.4,
       "mods": [
         {
           "twist": 110
@@ -106,8 +106,8 @@
       "sides": 6,
       "segments": 4,
       "at": [0.03, 0.12, 0.02],
-      "color": "#ffe08a",
-      "glow": 14,
+      "color": "#ffc04e",
+      "glow": 5.5,
       "mods": [
         {
           "twist": -80
