@@ -23,6 +23,7 @@ struct FrameU {
     f32 viewProj[16], invViewProj[16], view[16], shadowMat[4][16];
     f32 cascade[4], cascadeTexel[4], shadowInfo[4], camPos[4], screen[4], sunDir[4], sunColor[4], skyZenith[4], skyHorizon[4], ground[4], fogColor[4], fogParams[4],
         wind[4], proj[4], grid[4], gi0[4], gi1[4], giDim[4], giBase0[4], giBase1[4], quality[4], misc[4], grade[4];
+    f32 prevViewProj[16], prevCam[4];
 };
 FrameU FU;
 f32 g_spotMat[4][16];
@@ -72,7 +73,7 @@ void mkProg(Gfx::Prog& p, const char* vs, const char* fs, const char* name) {
     if (bi != GL_INVALID_INDEX) glUniformBlockBinding(p.id, bi, 1);
     glUseProgram(p.id);
     static const struct { const char* n; int unit; } S[] = {{"uBones", 0}, {"uShadowMap", 1}, {"uSpotMap", 2}, {"uLightGrid", 3}, {"uGiA0", 4}, {"uGiB0", 5}, {"uGiA1", 6}, {"uGiB1", 7},
-        {"uAoTex", 8}, {"uScene", 9}, {"uBloom", 10}, {"uShaftTex", 11}, {"uDepth", 12}, {"uLumaTex", 13}, {"uTex", 9}, {"uHitA", 9}, {"uHitB", 10}, {"uRadiance", 9}, {"uGiSelf", 4}};
+        {"uAoTex", 8}, {"uScene", 9}, {"uBloom", 10}, {"uShaftTex", 11}, {"uDepth", 12}, {"uLumaTex", 13}, {"uHist", 14}, {"uTex", 9}, {"uHitA", 9}, {"uHitB", 10}, {"uRadiance", 9}, {"uGiSelf", 4}};
     for (auto& s : S) { GLint l = glGetUniformLocation(p.id, s.n); if (l >= 0) glUniform1i(l, s.unit); }
 }
 void bindTex(int unit, GLenum target, GLuint tex) { glActiveTexture(GL_TEXTURE0 + unit); glBindTexture(target, tex); }
@@ -126,8 +127,8 @@ Quality qualityTier(int tier) {
     Quality q;
     q.tier = mclamp(tier, 0, 3);
     switch (q.tier) {
-        case 0: q.scale = 0.75f; q.msaa = 0; q.shadowRes = 1024; q.cascades = 2; q.shadowFilter = 0; q.hdr = false; q.prepass = q.ao = q.bloom = q.shafts = q.gi = false; q.detailDist = 12; q.shadowDist = 45; q.giBudget = 0; break;
-        case 1: q.scale = 1; q.msaa = 0; q.shadowRes = 1536; q.cascades = 3; q.shadowFilter = 1; q.hdr = true; q.prepass = false; q.ao = false; q.bloom = true; q.shafts = false; q.gi = true; q.detailDist = 24; q.shadowDist = 80; q.giBudget = 2500; break;
+        case 0: q.scale = 0.75f; q.msaa = 0; q.shadowRes = 1024; q.cascades = 2; q.shadowFilter = 0; q.hdr = false; q.prepass = q.ao = q.bloom = q.shafts = q.gi = q.ssr = false; q.detailDist = 12; q.shadowDist = 45; q.giBudget = 0; break;
+        case 1: q.scale = 1; q.msaa = 0; q.shadowRes = 1536; q.cascades = 3; q.shadowFilter = 1; q.hdr = true; q.prepass = false; q.ao = false; q.bloom = true; q.shafts = false; q.gi = true; q.ssr = false; q.detailDist = 24; q.shadowDist = 80; q.giBudget = 2500; break;
         case 2: q.scale = 1; q.msaa = 4; q.shadowRes = 2048; q.cascades = 3; q.shadowFilter = 2; q.detailDist = 40; q.shadowDist = 120; q.giBudget = 6000; break;
         default: q.scale = 1; q.msaa = 4; q.shadowRes = 2048; q.cascades = 4; q.shadowFilter = 2; q.detailDist = 70; q.shadowDist = 200; q.giBudget = 12000; break;
     }
@@ -145,6 +146,7 @@ void Gfx::buildPrograms() {
     mkProg(pUp, glsl::VS_SCREEN, glsl::FS_UP, "up");
     mkProg(pShaft, glsl::VS_SCREEN, glsl::FS_SHAFT, "shaft");
     mkProg(pLuma, glsl::VS_SCREEN, glsl::FS_LUMA, "luma");
+    mkProg(pHist, glsl::VS_SCREEN, glsl::FS_HIST, "hist");
     mkProg(pGiLight, glsl::VS_SCREEN, glsl::FS_GI_LIGHT, "giLight");
     mkProg(pGiSum, glsl::VS_SCREEN, glsl::FS_GI_SUM, "giSum");
     mkProg(pFx, glsl::VS_FX, glsl::FS_FX, "fx");
@@ -199,9 +201,11 @@ bool Gfx::init(int tier) {
 
 void Gfx::setQuality(const Quality& nq) {
     q = nq;
-    if (!glCaps().floatTargets) { q.hdr = false; q.msaa = 0; q.prepass = q.ao = q.bloom = q.shafts = q.gi = false; }
+    if (!glCaps().floatTargets) { q.hdr = false; q.msaa = 0; q.prepass = q.ao = q.bloom = q.shafts = q.gi = q.ssr = false; }
     if (!q.hdr) { q.prepass = q.ao = q.bloom = q.shafts = false; q.msaa = 0; }
     if (q.ao) q.prepass = true;
+    if (!q.hdr) q.ssr = false;
+    histValid = false;          // 換畫質之後，存著的上一格畫面可能是很久以前的：倒影等新的一格存好再用
 }
 
 MeshId Gfx::addMesh(const Mesh& m) {
@@ -387,6 +391,8 @@ void Gfx::ensureTargets() {
         mkTarget(ao[0], GL_RG16F, hw, hh);
         mkTarget(ao[1], GL_RG16F, hw, hh);
         mkTarget(shaftT, GL_RGBA16F, hw, hh);
+        mkTarget(histT, GL_RGBA16F, hw, hh);
+        histValid = false;
         nBloom = 0;
         int bw = hw, bh = hh;
         while (nBloom < 6 && bw >= 8 && bh >= 8) { mkTarget(bloomT[nBloom++], GL_R11F_G11F_B10F, bw, bh); bw /= 2; bh /= 2; }
@@ -811,7 +817,10 @@ void Gfx::end(GLuint target) {
         info[3] = 1.0f / sp; base[3] = 0;
     }
     set4(FU.giDim, (f32)giCfg.nx, (f32)giCfg.ny, (f32)giCfg.nz, giOn ? env.gi : 0.0f);
-    set4(FU.quality, q.detailDist, (f32)q.shadowFilter, 0, env.exposure);
+    const bool ssrOn = q.ssr && q.hdr && histValid && histT.tex;
+    set4(FU.quality, q.detailDist, (f32)q.shadowFilter, ssrOn ? 1.0f : 0.0f, env.exposure);
+    memcpy(FU.prevViewProj, prevVP.m, 64);
+    set4(FU.prevCam, (f32)(origin[0] + cam.pos.x - prevCam[0]), (f32)(origin[1] + cam.pos.y - prevCam[1]), (f32)(origin[2] + cam.pos.z - prevCam[2]), ssrOn ? 1.0f : 0.0f);
     set4(FU.misc, (f32)(frame & 63), q.hdr ? 0.0f : 1.0f, q.ao ? 1.0f : 0.0f, 0);
     set4(FU.grade, env.saturation, env.contrast, env.vignette, 0);
     glBindBuffer(GL_UNIFORM_BUFFER, uboFrame);
@@ -930,6 +939,7 @@ void Gfx::end(GLuint target) {
         glDepthMask(GL_FALSE);
     }
     bindTex(8, GL_TEXTURE_2D, q.ao ? ao[0].tex : 0);
+    bindTex(14, GL_TEXTURE_2D, ssrOn ? histT.tex : 0);
     glUseProgram(pLit.id);
     glUniform4f(pLit.loc("uPass"), 0, 0, 0, 0);
     glUniformMatrix4fv(pLit.loc("uVP"), 1, GL_FALSE, vp.m);
@@ -975,6 +985,18 @@ void Gfx::end(GLuint target) {
     }
     bindTex(12, GL_TEXTURE_2D, depthTex);
     PROF("sky+fx+resolve");
+    // 存下這一格的畫面與深度（縮成一半），下一格的倒影用
+    if (q.ssr && histT.tex) {
+        bindTex(14, GL_TEXTURE_2D, 0);
+        bindTarget(histT);
+        glUseProgram(pHist.id);
+        bindTex(9, GL_TEXTURE_2D, sceneTex);
+        quad();
+        prevVP = vp;
+        prevCam[0] = origin[0] + cam.pos.x; prevCam[1] = origin[1] + cam.pos.y; prevCam[2] = origin[2] + cam.pos.z;
+        histValid = true;
+        PROF("hist");
+    }
     // 光束
     bool shaftsOn = q.shafts && env.shafts > 0 && (nc > 0 || nSpot > 0);
     if (shaftsOn) {

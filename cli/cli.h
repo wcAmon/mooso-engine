@@ -21,8 +21,10 @@ bool mkdirs(const std::string& p);
 std::string engineHome();
 bool loadPack(const std::string& path, mo::Json& pack, std::string* err);
 
+int cmdForge(const Args& a);
 int cmdShot(const Args& a);
 int cmdCharacter(const Args& a);
+int cmdProp(const Args& a);
 int cmdMotion(const Args& a);
 int cmdRun(const Args& a);
 int cmdFly(const Args& a);

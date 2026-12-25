@@ -246,6 +246,28 @@ f32 poseArmIk(const Skeleton& sk, Pose& p, int s, Vec3 wrist, Vec3 pole) {
     p.rot[fa] = frameTo(sk.armDir[s], sk.armHinge[s], d2, n);
     return miss;
 }
+f32 poseLimbIk(const Skeleton& sk, Pose& p, int upper, int lower, int end, Vec3 target, Vec3 bias) {
+    Vec3 j[B_COUNT];
+    poseJoints(sk, p, j);
+    Vec3 a = j[upper], e0 = j[lower], w0 = j[end];
+    f32 l1 = len(sk.rest[lower] - sk.rest[upper]), l2 = len(sk.rest[end] - sk.rest[lower]);
+    Vec3 d = target - a;
+    f32 n = len(d);
+    if (n < 1e-5f) return 0;
+    f32 lim = (l1 + l2) * 0.998f;
+    f32 L = mclamp(n, mabs(l1 - l2) + 0.02f, lim);
+    d = d * (1.0f / n);
+    Vec3 pv = (e0 - a) + bias;
+    pv = pv - d * dot(pv, d);
+    if (len2(pv) < 1e-10f) pv = perp(d);
+    pv = norm(pv);
+    f32 x = (l1 * l1 - l2 * l2 + L * L) / (2 * L);
+    Vec3 e = a + d * x + pv * msqrt(mmax(l1 * l1 - x * x, 0.0f));
+    Vec3 w = a + d * L;
+    p.rot[upper] = norm(qbetween(e0 - a, e - a) * p.rot[upper]);
+    p.rot[lower] = norm(qbetween(w0 - e0, w - e) * p.rot[lower]);
+    return mmax(n - lim, 0.0f);
+}
 void poseLegIk(const Skeleton& sk, Pose& p, int s, Vec3 ankle, Vec3 pole) {
     int th = s ? B_THIGH_R : B_THIGH_L, sn = s ? B_SHIN_R : B_SHIN_L;
     Vec3 hipJ = p.hips + rot(p.rot[B_HIPS], sk.rest[th] - sk.rest[B_HIPS]);

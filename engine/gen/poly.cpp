@@ -1,5 +1,7 @@
 #include "poly.h"
 
+#include "../core/noise.h"
+
 #include <algorithm>
 #include <unordered_map>
 
@@ -277,7 +279,8 @@ void PolyMesh::toMesh(Mesh& out) const {
     T.build(*this);
     size_t nf = f.size();
     std::vector<Vec3> fn(nf);
-    for (size_t i = 0; i < nf; i++) { Vec3 x = faceNormal(*this, f[i]); fn[i] = len2(x) > 1e-24f ? norm(x) : Vec3(0, 1, 0); }
+    std::vector<f32> farea(nf);
+    for (size_t i = 0; i < nf; i++) { Vec3 x = faceNormal(*this, f[i]); fn[i] = len2(x) > 1e-24f ? norm(x) : Vec3(0, 1, 0); farea[i] = len(x) * 0.5f; }
     // 並查集：同一個頂點周圍、中間沒有銳利邊隔開的面共用一條法線
     std::vector<u32> par(nf * 4);
     for (u32 i = 0; i < par.size(); i++) par[i] = i;
@@ -299,6 +302,7 @@ void PolyMesh::toMesh(Mesh& out) const {
             Vec3 p = v[q.v[k]].p, a = v[q.v[(k + 1) % q.n]].p - p, b = v[q.v[(k + q.n - 1) % q.n]].p - p;
             f32 la = len(a), lb = len(b);
             f32 ang = la > 1e-9f && lb > 1e-9f ? macos(dot(a, b) / (la * lb)) : 0;
+            if (normalWeight > 0) ang *= mpow(mmax(farea[fi], 1e-12f), normalWeight);
             u32 r = find((u32)fi * 4 + k);
             cn[r] = cn[r] + fn[fi] * ang;
         }
@@ -342,6 +346,332 @@ void PolyMesh::toMesh(Mesh& out) const {
             else if (len2(v[q.v[0]].p - v[q.v[2]].p) <= len2(v[q.v[1]].p - v[q.v[3]].p)) { tri(id[0], id[1], id[2]); tri(id[0], id[2], id[3]); }
             else { tri(id[0], id[1], id[3]); tri(id[1], id[2], id[3]); }
         }
+    }
+}
+
+void PolyMesh::compact() {
+    std::vector<u32> map(v.size(), 0xffffffffU);
+    std::vector<PVert> nv;
+    for (auto& q : f) for (int k = 0; k < q.n; k++) {
+        u32& m = map[q.v[k]];
+        if (m == 0xffffffffU) { m = (u32)nv.size(); nv.push_back(v[q.v[k]]); }
+        q.v[k] = m;
+    }
+    std::vector<Crease> nc;
+    for (auto& c : creases) if (map[c.a] != 0xffffffffU && map[c.b] != 0xffffffffU) nc.push_back({map[c.a], map[c.b], c.s});
+    v.swap(nv); creases.swap(nc);
+}
+
+void PolyMesh::creaseByAngle(f32 angleDeg, f32 sharp) {
+    Topo T;
+    T.build(*this);
+    const f32 cs = mcos(angleDeg * DEG);
+    for (auto& e : T.e) {
+        if (e.f1 < 0) continue;
+        Vec3 a = faceNormal(*this, f[e.f0]), b = faceNormal(*this, f[e.f1]);
+        if (dot(norm(a), norm(b)) < cs) crease(e.a, e.b, sharp);
+    }
+}
+
+void PolyMesh::bevel(f32 width, f32 angleDeg) {
+    if (width <= 0 || f.empty()) return;
+    Topo T;
+    T.build(*this);
+    const size_t nf = f.size(), nv0 = v.size();
+    std::vector<Vec3> fn(nf);
+    for (size_t i = 0; i < nf; i++) fn[i] = norm(faceNormal(*this, f[i]));
+    const f32 cs = mcos(angleDeg * DEG);
+    std::vector<u8> sharp(T.e.size(), 0), ns(nv0, 0);
+    for (size_t i = 0; i < T.e.size(); i++) {
+        const Edge& e = T.e[i];
+        if (e.f1 < 0 || dot(fn[e.f0], fn[e.f1]) >= cs) continue;
+        sharp[i] = 1;
+        if (ns[e.a] < 250) ns[e.a]++;
+        if (ns[e.b] < 250) ns[e.b]++;
+    }
+    auto cornerOf = [&](i32 fi, u32 vert) { const PFace& q = f[fi]; for (int k = 0; k < q.n; k++) if (q.v[k] == vert) return k; return 0; };
+    auto across = [&](i32 fi, u32 ei) { const Edge& e = T.e[ei]; return e.f0 == fi ? e.f1 : e.f0; };
+    auto nextEdge = [&](i32 fi, int k) { return T.fe[(size_t)fi * 4 + k]; };
+    auto prevEdge = [&](i32 fi, int k) { return T.fe[(size_t)fi * 4 + (k + f[fi].n - 1) % f[fi].n]; };
+    auto dirOf = [&](u32 ei, u32 from) { const Edge& e = T.e[ei]; return v[e.a == from ? e.b : e.a].p - v[from].p; };
+    std::vector<u32> cv(nf * 4, 0xffffffffU);
+    for (size_t fi = 0; fi < nf; fi++) for (int k = 0; k < f[fi].n; k++) {
+        if (cv[fi * 4 + k] != 0xffffffffU) continue;
+        u32 vert = f[fi].v[k];
+        if (ns[vert] < 2) { cv[fi * 4 + k] = vert; continue; }
+        // 這個角屬於哪一片「扇」：繞著頂點、中間沒有銳利邊隔開的一串面。先順時針倒回扇的開頭
+        i32 cur = (i32)fi;
+        for (int guard = 0; guard < 64; guard++) {
+            u32 e = nextEdge(cur, cornerOf(cur, vert));
+            i32 g = across(cur, e);
+            if (sharp[e] || g < 0 || g == (i32)fi) break;
+            cur = g;
+        }
+        // 再逆時針走到扇的結尾，沿路收集邊的方向
+        std::vector<i32> fan;
+        u32 e1 = nextEdge(cur, cornerOf(cur, vert)), e2 = e1;
+        Vec3 sum(0);
+        f32 minLen = 1e9f;
+        {
+            Vec3 d = dirOf(e1, vert);
+            minLen = mmin(minLen, len(d));
+            sum = sum + norm(d);
+        }
+        for (int guard = 0; guard < 64; guard++) {
+            fan.push_back(cur);
+            e2 = prevEdge(cur, cornerOf(cur, vert));
+            Vec3 d = dirOf(e2, vert);
+            minLen = mmin(minLen, len(d));
+            sum = sum + norm(d);
+            i32 g = across(cur, e2);
+            if (sharp[e2] || g < 0 || g == fan[0]) break;
+            cur = g;
+        }
+        Vec3 d1 = norm(dirOf(e1, vert)), d2 = norm(dirOf(e2, vert));
+        bool s1 = sharp[e1], s2 = sharp[e2];
+        Vec3 u = len2(sum) > 1e-8f ? norm(sum) : norm(d1 + d2);
+        if (s1 && !s2) u = d2;                        // 一邊是開口：沿著開口的邊滑
+        if (s2 && !s1) u = d1;
+        f32 t = 0;
+        if (s1) t = mmax(t, width / mmax(len(cross(u, d1)), 0.25f));
+        if (s2) t = mmax(t, width / mmax(len(cross(u, d2)), 0.25f));
+        t = mmin(t, minLen * 0.45f);
+        u32 id = vert;
+        if (t > 0) { PVert x = v[vert]; x.p = x.p + u * t; id = (u32)v.size(); v.push_back(x); }
+        for (i32 g : fan) cv[(size_t)g * 4 + cornerOf(g, vert)] = id;
+    }
+    std::vector<PFace> out;
+    out.reserve(nf * 2);
+    for (size_t fi = 0; fi < nf; fi++) {
+        PFace q = f[fi];
+        for (int k = 0; k < q.n; k++) q.v[k] = cv[fi * 4 + k];
+        out.push_back(q);
+    }
+    auto add = [&](std::initializer_list<u32> ids, u16 m) {
+        u32 p[8]; int n = 0;
+        for (u32 x : ids) { if (n && (p[n - 1] == x)) continue; p[n++] = x; }
+        if (n > 1 && p[0] == p[n - 1]) n--;
+        if (n < 3) return;
+        PFace q; q.mat = m; q.root = (u32)out.size();
+        if (n == 3) { q.n = 3; q.v[0] = p[0]; q.v[1] = p[1]; q.v[2] = p[2]; out.push_back(q); }
+        else { q.n = 4; q.v[0] = p[0]; q.v[1] = p[1]; q.v[2] = p[2]; q.v[3] = p[3]; out.push_back(q); }
+    };
+    for (size_t i = 0; i < T.e.size(); i++) {         // 每條銳利邊補一條倒角面
+        if (!sharp[i]) continue;
+        const Edge& e = T.e[i];
+        i32 A = e.f0, B = e.f1;
+        if (f[A].v[(cornerOf(A, e.a) + 1) % f[A].n] != e.b) std::swap(A, B);      // A 是照 a→b 走的那一面
+        u32 Aa = cv[(size_t)A * 4 + cornerOf(A, e.a)], Ab = cv[(size_t)A * 4 + cornerOf(A, e.b)];
+        u32 Ba = cv[(size_t)B * 4 + cornerOf(B, e.a)], Bb = cv[(size_t)B * 4 + cornerOf(B, e.b)];
+        add({Ab, Aa, Ba, Bb}, f[A].mat);
+    }
+    std::vector<i32> anyFace(nv0, -1);
+    for (size_t fi = 0; fi < nf; fi++) for (int k = 0; k < f[fi].n; k++) if (anyFace[f[fi].v[k]] < 0) anyFace[f[fi].v[k]] = (i32)fi;
+    for (u32 vert = 0; vert < nv0; vert++) {          // 三條以上銳利邊交會的角：補一塊多邊形
+        if (ns[vert] < 3) continue;
+        i32 start = anyFace[vert];
+        if (start < 0) continue;
+        std::vector<u32> ring;
+        i32 cur = start;
+        bool closed = false;
+        for (int guard = 0; guard < 64; guard++) {
+            u32 id = cv[(size_t)cur * 4 + cornerOf(cur, vert)];
+            if (ring.empty() || ring.back() != id) ring.push_back(id);
+            i32 g = across(cur, prevEdge(cur, cornerOf(cur, vert)));
+            if (g < 0) break;
+            if (g == start) { closed = true; break; }
+            cur = g;
+        }
+        if (!closed) continue;
+        if (ring.size() > 1 && ring.front() == ring.back()) ring.pop_back();
+        if (ring.size() < 3) continue;
+        u16 m = f[start].mat;
+        if (ring.size() == 3) add({ring[0], ring[1], ring[2]}, m);
+        else if (ring.size() == 4) add({ring[0], ring[1], ring[2], ring[3]}, m);
+        else for (size_t k = 1; k + 1 < ring.size(); k++) add({ring[0], ring[k], ring[k + 1]}, m);
+    }
+    f.swap(out);
+    creases.clear();
+    compact();
+}
+
+// ── 基本形狀 ──
+u32 PolyMesh::box(Vec3 lo, Vec3 hi, u16 m, int sx, int sy, int sz) {
+    u32 base = (u32)v.size();
+    sx = mmax(sx, 1); sy = mmax(sy, 1); sz = mmax(sz, 1);
+    const int n[3] = {sx, sy, sz};
+    std::vector<u32> id((size_t)(sx + 1) * (sy + 1) * (sz + 1), 0xffffffffU);
+    PSkin sk;
+    auto at = [&](int i, int j, int k) -> u32 {
+        u32& x = id[((size_t)k * (sy + 1) + j) * (sx + 1) + i];
+        if (x == 0xffffffffU) x = vert({mlerp(lo.x, hi.x, (f32)i / sx), mlerp(lo.y, hi.y, (f32)j / sy), mlerp(lo.z, hi.z, (f32)k / sz)}, sk);
+        return x;
+    };
+    for (int ax = 0; ax < 3; ax++) for (int side = 0; side < 2; side++) {
+        int u = (ax + 1) % 3, w = (ax + 2) % 3;
+        for (int a = 0; a < n[u]; a++) for (int b = 0; b < n[w]; b++) {
+            int c[4][3];
+            const int du[4] = {0, 1, 1, 0}, dw[4] = {0, 0, 1, 1};
+            for (int q = 0; q < 4; q++) { c[q][ax] = side ? n[ax] : 0; c[q][u] = a + du[q]; c[q][w] = b + dw[q]; }
+            u32 q0 = at(c[0][0], c[0][1], c[0][2]), q1 = at(c[1][0], c[1][1], c[1][2]), q2 = at(c[2][0], c[2][1], c[2][2]), q3 = at(c[3][0], c[3][1], c[3][2]);
+            // (u, w, ax) 是右手系，所以 u→w 的繞法朝 +ax
+            if (side) quad(q0, q1, q2, q3, m); else quad(q0, q3, q2, q1, m);
+        }
+    }
+    return base;
+}
+u32 PolyMesh::sphere(Vec3 c, Vec3 r, int seg, u16 m) {
+    u32 base = box(Vec3(-1), Vec3(1), m, seg, seg, seg);
+    for (size_t i = base; i < v.size(); i++) {
+        Vec3 p = v[i].p, q(p.x * p.x, p.y * p.y, p.z * p.z);
+        // 方塊→球的等面積對應（比直接正規化均勻）
+        Vec3 s(p.x * msqrt(mmax(1 - q.y * 0.5f - q.z * 0.5f + q.y * q.z / 3, 0.0f)), p.y * msqrt(mmax(1 - q.z * 0.5f - q.x * 0.5f + q.z * q.x / 3, 0.0f)), p.z * msqrt(mmax(1 - q.x * 0.5f - q.y * 0.5f + q.x * q.y / 3, 0.0f)));
+        v[i].p = c + Vec3(s.x * r.x, s.y * r.y, s.z * r.z);
+    }
+    return base;
+}
+u32 PolyMesh::lathe(const std::vector<Vec2>& pr, int seg, u16 m) {
+    u32 base = (u32)v.size();
+    seg = mmax(seg, 3);
+    PSkin sk;
+    std::vector<u32> first(pr.size());
+    std::vector<u8> pole(pr.size());
+    for (size_t i = 0; i < pr.size(); i++) {
+        pole[i] = pr[i].x <= 1e-6f;
+        first[i] = (u32)v.size();
+        if (pole[i]) vert({0, pr[i].y, 0}, sk);
+        else for (int k = 0; k < seg; k++) { f32 a = k * TAU / seg; vert({pr[i].x * msin(a), pr[i].y, pr[i].x * mcos(a)}, sk); }
+    }
+    for (size_t i = 0; i + 1 < pr.size(); i++) {
+        u32 a = first[i], b = first[i + 1];
+        if (pole[i] && pole[i + 1]) continue;
+        for (int k = 0; k < seg; k++) {
+            int j = (k + 1) % seg;
+            if (pole[i]) tri(a, b + j, b + k, m);
+            else if (pole[i + 1]) tri(a + k, a + j, b, m);
+            else quad(a + k, a + j, b + j, b + k, m);
+        }
+    }
+    return base;
+}
+namespace {
+f32 cross2(Vec2 a, Vec2 b, Vec2 c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+// 耳切法：把簡單多邊形（逆時針）切成三角形
+void earClip(const std::vector<Vec2>& p, std::vector<u32>& tris) {
+    std::vector<u32> id(p.size());
+    for (u32 i = 0; i < p.size(); i++) id[i] = i;
+    int guard = (int)p.size() * (int)p.size() + 16;
+    while (id.size() > 3 && guard-- > 0) {
+        bool cut = false;
+        for (size_t i = 0; i < id.size(); i++) {
+            u32 a = id[(i + id.size() - 1) % id.size()], b = id[i], c = id[(i + 1) % id.size()];
+            if (cross2(p[a], p[b], p[c]) <= 1e-12f) continue;      // 凹角
+            bool inside = false;
+            for (u32 q : id) {
+                if (q == a || q == b || q == c) continue;
+                if (cross2(p[a], p[b], p[q]) >= 0 && cross2(p[b], p[c], p[q]) >= 0 && cross2(p[c], p[a], p[q]) >= 0) { inside = true; break; }
+            }
+            if (inside) continue;
+            tris.push_back(a); tris.push_back(b); tris.push_back(c);
+            id.erase(id.begin() + (long)i);
+            cut = true;
+            break;
+        }
+        if (!cut) break;
+    }
+    if (id.size() == 3) { tris.push_back(id[0]); tris.push_back(id[1]); tris.push_back(id[2]); }
+    else for (size_t i = 1; i + 1 < id.size(); i++) { tris.push_back(id[0]); tris.push_back(id[i]); tris.push_back(id[i + 1]); }   // 切不動（輪廓自己交叉）：扇形補完
+}
+}  // namespace
+u32 PolyMesh::extrude(const std::vector<Vec2>& ol, f32 z0, f32 z1, u16 m) {
+    u32 base = (u32)v.size();
+    u32 n = (u32)ol.size();
+    if (n < 3) return base;
+    std::vector<Vec2> p = ol;
+    f32 area = 0;
+    for (u32 i = 0; i < n; i++) { Vec2 a = p[i], b = p[(i + 1) % n]; area += a.x * b.y - b.x * a.y; }
+    if (area < 0) std::reverse(p.begin(), p.end());
+    if (z1 < z0) std::swap(z0, z1);
+    PSkin sk;
+    for (u32 i = 0; i < n; i++) vert({p[i].x, p[i].y, z1}, sk);        // 前面（+Z）
+    for (u32 i = 0; i < n; i++) vert({p[i].x, p[i].y, z0}, sk);        // 背面
+    for (u32 i = 0; i < n; i++) { u32 j = (i + 1) % n; quad(base + i, base + n + i, base + n + j, base + j, m); }
+    if (n == 4) { quad(base, base + 1, base + 2, base + 3, m); quad(base + n + 3, base + n + 2, base + n + 1, base + n, m); }
+    else {
+        std::vector<u32> t;
+        earClip(p, t);
+        for (size_t i = 0; i + 2 < t.size(); i += 3) { tri(base + t[i], base + t[i + 1], base + t[i + 2], m); tri(base + n + t[i + 2], base + n + t[i + 1], base + n + t[i], m); }
+    }
+    return base;
+}
+u32 PolyMesh::sweep(const std::vector<Vec3>& path, const std::function<f32(f32)>& radius, int seg, u16 m, bool capA, bool capB, f32 squash) {
+    u32 base = (u32)v.size();
+    size_t n = path.size();
+    if (n < 2) return base;
+    seg = mmax(seg, 3);
+    std::vector<f32> acc(n, 0);
+    for (size_t i = 1; i < n; i++) acc[i] = acc[i - 1] + len(path[i] - path[i - 1]);
+    f32 total = mmax(acc[n - 1], 1e-9f);
+    std::vector<std::vector<Vec3>> rs(n);
+    Vec3 T = norm(path[1] - path[0]), N = perp(T);
+    for (size_t i = 0; i < n; i++) {
+        Vec3 t2 = norm(i == 0 ? path[1] - path[0] : i + 1 == n ? path[n - 1] - path[n - 2] : path[i + 1] - path[i - 1]);
+        N = rot(qbetween(T, t2), N);                       // 平行輸送：斷面不會沿路亂轉
+        N = norm(N - t2 * dot(N, t2));
+        T = t2;
+        Vec3 B = cross(T, N);
+        f32 r = radius(acc[i] / total);
+        rs[i].resize((size_t)seg);
+        for (int k = 0; k < seg; k++) { f32 a = k * TAU / seg; rs[i][(size_t)k] = path[i] + N * (mcos(a) * r) + B * (msin(a) * r * squash); }
+    }
+    PSkin sk;
+    rings(rs, sk, m, true, capA, capB);
+    return base;
+}
+u32 PolyMesh::grid(Vec3 o, Vec3 ux, Vec3 uz, int nx, int nz, u16 m) {
+    u32 base = (u32)v.size();
+    nx = mmax(nx, 1); nz = mmax(nz, 1);
+    PSkin sk;
+    for (int j = 0; j <= nz; j++) for (int i = 0; i <= nx; i++) vert(o + ux * ((f32)i / nx) + uz * ((f32)j / nz), sk);
+    for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) {
+        u32 a = base + (u32)(j * (nx + 1) + i);
+        quad(a, a + (u32)nx + 1, a + (u32)nx + 2, a + 1, m);
+    }
+    return base;
+}
+
+void PolyMesh::deform(const std::function<Vec3(Vec3)>& fn) {
+    for (auto& x : v) x.p = fn(x.p);
+}
+f32 PolyMesh::volume() const {
+    f64 vol = 0;
+    for (auto& q : f) {
+        Vec3 a = v[q.v[0]].p, b = v[q.v[1]].p, c = v[q.v[2]].p;
+        vol += dot(a, cross(b, c));
+        if (q.n == 4) { Vec3 d = v[q.v[3]].p; vol += dot(a, cross(c, d)); }
+    }
+    return (f32)(vol / 6);
+}
+void PolyMesh::weather(f32 wear, f32 dirt, f32 noiseScale, u32 seed) {
+    if (wear <= 0 && dirt <= 0) return;
+    Topo T;
+    T.build(*this);
+    std::vector<Vec3> n;
+    vertexNormals(n);
+    std::vector<Vec3> sum(v.size(), Vec3(0));
+    std::vector<f32> cnt(v.size(), 0), el(v.size(), 0);
+    for (auto& e : T.e) {
+        f32 l = len(v[e.a].p - v[e.b].p);
+        sum[e.a] = sum[e.a] + v[e.b].p; sum[e.b] = sum[e.b] + v[e.a].p;
+        cnt[e.a] += 1; cnt[e.b] += 1; el[e.a] += l; el[e.b] += l;
+    }
+    for (size_t i = 0; i < v.size(); i++) {
+        if (cnt[i] < 1) continue;
+        // 這個頂點比鄰居的平均位置凸出多少（除以邊長，和網格的大小無關）
+        f32 c = dot(n[i], v[i].p - sum[i] * (1 / cnt[i])) / mmax(el[i] / cnt[i], 1e-6f);
+        f32 var = noiseScale > 0 ? 0.55f + 0.45f * fbm3(v[i].p * noiseScale, 3, seed) : 1.0f;
+        f32 t = 1 + wear * msmooth(0.04f, 0.45f, c) * 0.55f * var - dirt * msmooth(0.03f, 0.4f, -c) * 0.6f * (1.5f - var * 0.5f);
+        v[i].tint *= mclamp(t, 0.3f, 1.8f);
     }
 }
 
@@ -481,7 +811,8 @@ void RayScene::build(const PolyMesh& m) {
     }
     finish();
 }
-f32 RayScene::hit(Vec3 o, Vec3 d, f32 tmin, f32 tmax) const {
+f32 RayScene::hit(Vec3 o, Vec3 d, f32 tmin, f32 tmax, bool* back) const {
+    if (back) *back = false;
     if (nodes.empty()) return tmax;
     Vec3 inv(1 / (mabs(d.x) > 1e-9f ? d.x : 1e-9f), 1 / (mabs(d.y) > 1e-9f ? d.y : 1e-9f), 1 / (mabs(d.z) > 1e-9f ? d.z : 1e-9f));
     u32 stack[64];
@@ -513,7 +844,7 @@ f32 RayScene::hit(Vec3 o, Vec3 d, f32 tmin, f32 tmax) const {
                 f32 vv = dot(d, qv) * idet;
                 if (vv < 0 || u + vv > 1) continue;
                 f32 tt = dot(e2, qv) * idet;
-                if (tt > tmin && tt < best) best = tt;
+                if (tt > tmin && tt < best) { best = tt; if (back) *back = det < 0; }
             }
         } else if (sp < 62) { stack[sp++] = nd.left; stack[sp++] = id + 1; }
     }
@@ -566,6 +897,91 @@ void bakeAo(Mesh& m, int rays, f32 maxDist, f32 strength) {
     sc.build(m);
     aoRun(sc, m.v.size(), rays, maxDist, strength, [&](size_t i, Vec3& p, Vec3& n) { p = m.v[i].p; n = m.v[i].n; },
           [&](size_t i, f32 ao) { m.v[i].ao = (u8)(msat(m.v[i].ao / 255.0f * ao) * 255); });
+}
+void bakeAoGround(Mesh& m, f32 groundY, int rays, f32 maxDist, f32 strength, u32 skipKinds, bool ground) {
+    if (m.v.empty() || rays <= 0 || strength <= 0) return;
+    RayScene sc;
+    sc.pos.resize(m.v.size());
+    for (size_t i = 0; i < m.v.size(); i++) sc.pos[i] = m.v[i].p;
+    sc.idx = m.idx;
+    if (ground) {
+        Aabb b = m.bounds();
+        f32 ext = mmax(b.hi.x - b.lo.x, b.hi.z - b.lo.z) + maxDist * 4 + 1;
+        Vec3 c((b.lo.x + b.hi.x) * 0.5f, groundY, (b.lo.z + b.hi.z) * 0.5f);
+        u32 g0 = (u32)sc.pos.size();
+        sc.pos.push_back(c + Vec3(-ext, 0, -ext)); sc.pos.push_back(c + Vec3(ext, 0, -ext)); sc.pos.push_back(c + Vec3(ext, 0, ext)); sc.pos.push_back(c + Vec3(-ext, 0, ext));
+        for (u32 k : {0u, 2u, 1u, 0u, 3u, 2u}) sc.idx.push_back(g0 + k);
+    }
+    sc.finishScene();
+    // 每個頂點周圍有哪些三角形
+    size_t nv = m.v.size(), nt = m.idx.size() / 3;
+    std::vector<u32> start(nv + 1, 0), inc(nt * 3);
+    for (size_t i = 0; i < nt * 3; i++) start[m.idx[i] + 1]++;
+    for (size_t i = 0; i < nv; i++) start[i + 1] += start[i];
+    { std::vector<u32> fill(start.begin(), start.end() - 1); for (size_t i = 0; i < nt * 3; i++) inc[fill[m.idx[i]]++] = (u32)(i / 3); }
+    std::vector<Vec3> dirs((size_t)rays);
+    for (int i = 0; i < rays; i++) { f32 u = (i + 0.5f) / rays, r = msqrt(u), ph = i * 2.39996323f; dirs[(size_t)i] = {r * mcos(ph), r * msin(ph), msqrt(mmax(1 - u, 0.0f))}; }
+    std::vector<f32> res(nv, 1);
+    auto work = [&](size_t a, size_t b) {
+        for (size_t i = a; i < b; i++) {
+            if ((skipKinds >> m.v[i].kind) & 1) continue;
+            u32 n = start[i + 1] - start[i];
+            if (!n) continue;
+            // 不在頂點上取樣（頂點常常埋在隔壁的零件裡），改在周圍每個面往裡縮一點的地方各取一次
+            // 只看最大的四個面（倒角的小三角形不算數），結果照面積加權
+            u32 pick[4] = {0, 0, 0, 0};
+            f32 area[4] = {-1, -1, -1, -1};
+            for (u32 s = 0; s < n; s++) {
+                u32 t = inc[start[i] + s];
+                f32 ar = len(cross(m.v[m.idx[t * 3 + 1]].p - m.v[m.idx[t * 3]].p, m.v[m.idx[t * 3 + 2]].p - m.v[m.idx[t * 3]].p));
+                for (int k = 0; k < 4; k++) if (ar > area[k]) { for (int q = 3; q > k; q--) { area[q] = area[q - 1]; pick[q] = pick[q - 1]; } area[k] = ar; pick[k] = t; break; }
+            }
+            u32 use = n < 4 ? n : 4, per = (u32)rays / use;
+            if (per < 4) per = 4;
+            Vec3 p = m.v[i].p, vn = m.v[i].n;
+            f32 occ = 0, cnt = 0;
+            int valid = 0;
+            for (u32 s = 0; s < use; s++) {
+                u32 t = pick[s];
+                if (area[s] < area[0] * 0.02f) continue;
+                Vec3 p0 = m.v[m.idx[t * 3]].p, p1 = m.v[m.idx[t * 3 + 1]].p, p2 = m.v[m.idx[t * 3 + 2]].p;
+                Vec3 fn = cross(p1 - p0, p2 - p0);
+                f32 fl = len(fn);
+                if (fl < 1e-12f) continue;
+                fn = fn * (1 / fl);
+                Vec3 nn = dot(vn, fn) > 0.2f ? vn : fn;
+                Vec3 o = p + ((p0 + p1 + p2) * (1.0f / 3) - p) * 0.3f + fn * 0.003f;
+                if (ground && o.y < groundY + 0.004f) o.y = groundY + 0.004f;
+                Vec3 tg = perp(nn), bt = cross(nn, tg);
+                f32 ang = mfract((f32)(i * 7 + s) * 0.61803399f) * TAU, ca = mcos(ang), sa = msin(ang);
+                Vec3 t2 = tg * ca + bt * sa, b2 = bt * ca - tg * sa;
+                f32 o1 = 0;
+                u32 inside = 0;
+                for (u32 k = 0; k < per; k++) {
+                    const Vec3& dd = dirs[(size_t)(k * (u32)rays / per)];
+                    Vec3 d = t2 * dd.x + b2 * dd.y + nn * dd.z;
+                    bool back;
+                    f32 h = sc.hit(o, d, 0.0005f, maxDist, &back);
+                    if (h < maxDist) { o1 += 1 - h / maxDist; if (back) inside++; }
+                }
+                if (inside * 10 > per * 7) continue;      // 幾乎每條線都打在別人的背面：這個取樣點埋在別的零件裡，不算
+                occ += o1 * area[s]; cnt += per * area[s]; valid++;
+            }
+            res[i] = valid ? 1 - strength * msat(occ / cnt * 1.6f) : 1 - strength * 0.55f;
+        }
+    };
+#ifdef MO_THREADS
+    unsigned nth = std::thread::hardware_concurrency();
+    if (nth > 1 && nv * (size_t)rays > 200000) {
+        nth = nth > 16 ? 16 : nth;
+        std::vector<std::thread> th;
+        size_t per = (nv + nth - 1) / nth;
+        for (unsigned i = 0; i < nth; i++) { size_t a = i * per, b = a + per < nv ? a + per : nv; if (a < b) th.emplace_back(work, a, b); }
+        for (auto& t : th) t.join();
+    } else
+#endif
+    work(0, nv);
+    for (size_t i = 0; i < nv; i++) m.v[i].ao = (u8)(msat(m.v[i].ao / 255.0f * res[i]) * 255);
 }
 void bakeAo(PolyMesh& m, int rays, f32 maxDist, f32 strength) {
     if (m.v.empty() || rays <= 0 || strength <= 0) return;

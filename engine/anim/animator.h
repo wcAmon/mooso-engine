@@ -13,9 +13,14 @@ struct Animator {
     bool overOn = false;
     f32 aimPitch = 0, aimYaw = 0;     // 度；瞄準時把武器、手臂、視線一起抬高或壓低
     f32 turnLean = 0;                 // 轉彎時身體往內傾（度）
-    RigPose out;                      // 最近一次算出來的姿勢
+    RigPose out;                      // 最近一次算出來的姿勢（程序化的那一份）
 
     void play(const Clip* c, f32 fadeSec = 0.12f, f32 startT = 0, f32 spd = 1);
+    // 解出這一格的骨頭姿勢（update 之後呼叫）。
+    // 兩邊都是程序化動作：和以前一樣，在 RigPose 空間混合再解一次（腳踩得住、手握得住）。
+    // 有鍛造過的動作（Clip::baked）：直接用烘好的骨頭姿勢，換動作時在骨頭空間淡入；
+    // 上半身疊層與瞄準還是用程序化的上半身，另一隻手每一格重新握回武器上。
+    void solve(const Skeleton& sk, Pose& pose);
     void playOver(const Clip* c, f32 spd = 1) { over = c; overT = 0; overOn = c != nullptr; overSpeed = spd; }
     void stopOver() { overOn = false; }
     // 往前走 dt 秒。root：這一格的根運動（前、右、上、轉向），以角色目前面向為準，單位是身高與度。
@@ -26,8 +31,12 @@ struct Animator {
 
    private:
     RigPose from_;
+    RigPose cur_;                     // 這一格「不含淡入」的姿勢（骨頭空間混合時用）
     f32 fade_ = 0, fadeLen_ = 0;
     bool has_ = false;
+    Pose last_, fromPose_;            // 上一次解出來的骨頭姿勢；開始淡入時的骨頭姿勢
+    bool lastOk_ = false, lastBone_ = false, fromBone_ = false;
+    f32 upper_ = 0;                   // 上半身有多少要用程序化的（疊層、瞄準）
 };
 
 }  // namespace mo

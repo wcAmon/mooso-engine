@@ -5,6 +5,9 @@
 #include <chrono>
 
 #include "../engine/app/game.h"
+#include "../engine/core/noise.h"
+#include "../engine/gen/poly.h"
+#include "../engine/gen/props.h"
 
 using namespace mo;
 
@@ -256,9 +259,333 @@ static void testCodecs() {
     CHECK(unbase64(base64(raw.data(), raw.size()), back) && back == raw, "base64 往返後不一樣");
 }
 
+// ---------------------------------------------------------------- 程式化建模：噪聲、基本形狀、修改器、減面、物件配方
+static u64 meshHash(const Mesh& m) {
+    u64 h = 1469598103934665603ULL;
+    auto mix = [&](i64 v) { h = (h ^ (u64)v) * 1099511628211ULL; };
+    for (auto& v : m.v) { mix((i64)mfloor(v.p.x * 20000 + 0.5f)); mix((i64)mfloor(v.p.y * 20000 + 0.5f)); mix((i64)mfloor(v.p.z * 20000 + 0.5f)); mix(v.c.r | (v.c.g << 8) | (v.c.b << 16)); mix(v.ao); }
+    for (u32 i : m.idx) mix(i);
+    return h;
+}
+static bool meshSane(const Mesh& m, std::string& why) {
+    if (m.idx.size() % 3) { why = "索引數不是 3 的倍數"; return false; }
+    for (u32 i : m.idx) if (i >= m.v.size()) { why = "索引超出頂點數"; return false; }
+    for (auto& v : m.v) {
+        if (!(mabs(v.p.x) < 1e4f && mabs(v.p.y) < 1e4f && mabs(v.p.z) < 1e4f)) { why = "頂點位置不是有限的數"; return false; }
+        f32 l = len(v.n);
+        if (!(l > 0.9f && l < 1.1f)) { why = "法線長度不是 1（" + std::to_string(l) + "）"; return false; }
+    }
+    return true;
+}
+static void testModeling() {
+    printf("[程式化建模]\n");
+    // 噪聲：同樣的輸入永遠一樣、範圍合理、不同種子不同
+    {
+        f32 lo = 1e9f, hi = -1e9f, sum = 0; int same = 0, diff = 0;
+        Rng r(7, 1);
+        for (int i = 0; i < 4000; i++) {
+            Vec3 p(r.range(-40, 40), r.range(-40, 40), r.range(-40, 40));
+            f32 a = noise3(p, 3), b = noise3(p, 3), c = noise3(p, 4);
+            same += a == b; diff += a != c;
+            lo = mmin(lo, a); hi = mmax(hi, a); sum += fbm3(p, 4, 3);
+            Cell w = worley3(p, 3);
+            if (w.f1 > w.f2 || w.f1 < 0) same = -100000;
+            f32 rg = ridged3(p, 3, 3);
+            if (rg < -0.01f || rg > 1.01f) same = -100000;
+        }
+        CHECK(same == 4000, "噪聲同樣的輸入結果不同，或 worley／ridged 的範圍不對");
+        CHECK(diff > 3900, "換種子後噪聲應該不同（只有 %d／4000 不同）", diff);
+        CHECK(lo < -0.5f && hi > 0.5f && lo > -1.3f && hi < 1.3f, "梯度噪聲的範圍不對：%.2f～%.2f", lo, hi);
+        CHECK(mabs(sum / 4000) < 0.05f, "fbm 的平均應該接近 0，實際 %.3f", sum / 4000);
+        CHECK(mabs(noise3(Vec3(1.5f, 2.25f, -3.75f), 9) - noise3(Vec3(1.5f, 2.25f, -3.75f), 9)) == 0, "噪聲不確定");
+    }
+    // 基本形狀：面都朝外（體積是正的而且是對的）
+    {
+        PolyMesh b; u16 m = b.mat(PMat());
+        b.box({-1, -1, -1}, {1, 1, 1}, m);
+        CHECK(mabs(b.volume() - 8) < 1e-3f, "方塊體積 %.4f", b.volume());
+        size_t f0 = b.f.size();
+        b.bevel(0.1f);
+        CHECK(b.f.size() == 26 && b.v.size() == 24, "倒角後應該是 26 面 24 頂點，實際 %zu 面 %zu 頂點（原本 %zu 面）", b.f.size(), b.v.size(), f0);
+        CHECK(b.volume() < 8 && b.volume() > 7.8f, "倒角後體積 %.4f", b.volume());
+        PolyMesh l; m = l.mat(PMat());
+        l.lathe({{0, 0}, {1, 0}, {1, 2}, {0, 2}}, 48, m);
+        CHECK(mabs(l.volume() - PI * 2) < 0.05f, "圓柱體積 %.4f（應約 %.4f）", l.volume(), PI * 2);
+        PolyMesh e; m = e.mat(PMat());
+        e.extrude({{0, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 2}}, 0, 1, m);      // L 形（凹多邊形）
+        CHECK(mabs(e.volume() - 3) < 1e-3f, "L 形擠出的體積 %.4f", e.volume());
+        PolyMesh e2; m = e2.mat(PMat());
+        e2.extrude({{0, 2}, {1, 2}, {1, 1}, {2, 1}, {2, 0}, {0, 0}}, 0, 1, m);     // 同一個形狀、順時針給
+        CHECK(mabs(e2.volume() - 3) < 1e-3f, "順時針的輪廓應該自動轉向，體積 %.4f", e2.volume());
+        PolyMesh sp; m = sp.mat(PMat());
+        sp.sphere({0, 0, 0}, Vec3(1), 12, m);
+        CHECK(mabs(sp.volume() - 4.18879f) < 0.12f, "球的體積 %.4f", sp.volume());
+        PolyMesh sw; m = sw.mat(PMat());
+        sw.sweep({{0, 0, 0}, {0, 1, 0}, {0, 2, 0}}, [](f32) { return 0.5f; }, 32, m);
+        CHECK(mabs(sw.volume() - PI * 0.5f) < 0.03f, "管子的體積 %.4f（應約 %.4f）", sw.volume(), PI * 0.5f);
+        Mesh out; b.toMesh(out);
+        std::string why;
+        CHECK(meshSane(out, why) && out.tris() == 44, "倒角方塊轉成三角形：%s（%zu 個三角形）", why.c_str(), out.tris());
+    }
+    // 每一種道具都建得出來、結果一樣、遠距離版本比較省
+    {
+        std::string types = propTypes(), bad;
+        size_t n = 0, lodWorse = 0;
+        for (size_t i = 0; i <= types.size(); ) {
+            size_t e = types.find(',', i);
+            if (e == std::string::npos) e = types.size();
+            std::string t = types.substr(i, e - i);
+            while (!t.empty() && t[0] == ' ') t.erase(0, 1);
+            i = e + 1;
+            if (t.empty() || t == "model") continue;
+            Json spec = Json::obj(); spec.set("type", t);
+            Mesh a, b, lod, far; PropInfo ia; std::string err, why;
+            bool ok = buildProp(spec, a, &ia, &err) && buildProp(spec, b) && a.tris() > 0 && meshSane(a, why) && meshHash(a) == meshHash(b) && ia.box.valid();
+            if (!ok) bad += t + "（" + (err.empty() ? why.empty() ? "兩次結果不同或沒有三角形" : why : err) + "） ";
+            propLod(spec, a, lod, &far);
+            if (lod.tris() > a.tris() || far.tris() > lod.tris() || !meshSane(far, why)) lodWorse++;
+            n++;
+        }
+        CHECK(bad.empty(), "有道具建不出來或不確定：%s", bad.c_str());
+        CHECK(n >= 30 && lodWorse == 0, "道具 %zu 種，其中 %zu 種的遠距離版本反而比較多面或壞掉", n, lodWorse);
+        Json tree = Json::obj(); tree.set("type", "tree");
+        Mesh m, lod, far; buildProp(tree, m); propLod(tree, m, lod, &far);
+        CHECK(m.tris() > 3000 && lod.tris() < m.tris() / 3 && far.tris() < lod.tris() / 2, "樹的三級面數：%zu／%zu／%zu", m.tris(), lod.tris(), far.tris());
+        Json t2 = tree; t2.set("seed", 9);
+        Mesh m2; buildProp(t2, m2);
+        CHECK(meshHash(m) != meshHash(m2), "換種子後樹應該長得不一樣");
+    }
+    // 減面：面數降下來、外框幾乎不變、法線還是對的
+    {
+        Json rock = Json::obj(); rock.set("type", "rock"); rock.set("ao", Json(false));
+        Mesh m; buildProp(rock, m);
+        Aabb b0 = m.bounds(); size_t t0 = m.tris();
+        Mesh d = m;
+        size_t got = decimate(d, t0 / 5);
+        Aabb b1 = d.bounds();
+        std::string why;
+        CHECK(got == d.tris() && got <= t0 / 5 + 4 && got >= t0 / 12, "減面：%zu → %zu（目標 %zu）", t0, got, t0 / 5);
+        CHECK(meshSane(d, why), "減面後的網格：%s", why.c_str());
+        Vec3 e0 = b0.hi - b0.lo, e1 = b1.hi - b1.lo;
+        CHECK(mabs(e0.x - e1.x) < e0.x * 0.12f && mabs(e0.y - e1.y) < e0.y * 0.15f && mabs(e0.z - e1.z) < e0.z * 0.12f, "減面後外框變太多：%.2f×%.2f×%.2f → %.2f×%.2f×%.2f", e0.x, e0.y, e0.z, e1.x, e1.y, e1.z);
+        int off = 0;      // 每個角的法線都要和它所在的面差不多同方向
+        for (size_t t = 0; t + 2 < d.idx.size(); t += 3) {
+            Vec3 fn = cross(d.v[d.idx[t + 1]].p - d.v[d.idx[t]].p, d.v[d.idx[t + 2]].p - d.v[d.idx[t]].p);
+            if (len(fn) < 1e-9f) continue;
+            fn = norm(fn);
+            for (int k = 0; k < 3; k++) if (dot(d.v[d.idx[t + k]].n, fn) < 0.3f) off++;
+        }
+        CHECK(off == 0, "減面後有 %d 個角的法線和面對不上", off);
+    }
+    // 物件配方：零件、修改器、擺放的座標、錯誤訊息、拼錯的欄位
+    {
+        auto build = [](const char* text, Mesh& m, std::string& err) {
+            std::string e; Json j = Json::parse(text, &e);
+            if (!e.empty()) { err = "JSON：" + e; return false; }
+            err.clear();
+            return buildProp(j, m, nullptr, &err);
+        };
+        Mesh m; std::string err;
+        CHECK(build(R"({"type":"model","ao":false,"parts":[{"shape":"box","size":[0.2,1,0.2],"at":[1,0,0.5],"mods":[{"mirror":"x"},{"mirror":"z"}]}]})", m, err), "%s", err.c_str());
+        Aabb b = m.bounds();
+        CHECK(m.tris() == 48 && mabs(b.lo.x + 1.1f) < 1e-4f && mabs(b.hi.x - 1.1f) < 1e-4f && mabs(b.lo.z + 0.6f) < 1e-4f && mabs(b.hi.z - 0.6f) < 1e-4f,
+              "mirror 應該在整個物件的座標裡做（四根柱子）：%zu 個三角形，x %.2f～%.2f，z %.2f～%.2f", m.tris(), b.lo.x, b.hi.x, b.lo.z, b.hi.z);
+        m = Mesh();
+        CHECK(build(R"({"type":"model","ao":false,"parts":[{"shape":"box","size":[0.2,0.2,0.2],"at":[0,0,2],"mods":[{"array":8,"around":"y"}]}]})", m, err), "%s", err.c_str());
+        b = m.bounds();
+        CHECK(m.tris() == 96 && mabs(b.lo.x + 2.1f) < 0.02f && mabs(b.hi.x - 2.1f) < 0.02f && mabs(b.lo.z + 2.1f) < 0.02f, "環狀陣列應該繞著物件的原點：x %.2f～%.2f，z %.2f～%.2f", b.lo.x, b.hi.x, b.lo.z, b.hi.z);
+        m = Mesh();
+        CHECK(build(R"({"type":"model","ao":false,"parts":[{"at":[3,0,0],"mods":[{"mirror":"x"},{"array":2,"offset":[0,2,0]}],"parts":[{"shape":"box","size":[1,1,1]},{"prop":"crate","at":[0,1,0]}]}]})", m, err), "%s", err.c_str());
+        b = m.bounds();
+        CHECK(mabs(b.lo.x + 3.5f) < 0.02f && mabs(b.hi.x - 3.5f) < 0.02f && b.hi.y > 3.9f, "整組零件的 mirror／array：x %.2f～%.2f，高 %.2f", b.lo.x, b.hi.x, b.hi.y);
+        m = Mesh();
+        CHECK(build(R"({"type":"model","ao":false,"parts":[{"shape":"box","size":[2,0.1,2],"mods":[{"scatter":{"shape":"sphere","radius":0.05,"segments":1},"spacing":0.3,"up":0.9,"seed":2}]}]})", m, err), "%s", err.c_str());
+        CHECK(m.tris() > 12 + 12 * 20 && m.bounds().hi.y > 0.15f && m.bounds().lo.y > -1e-3f, "scatter 應該只撒在朝上的面：%zu 個三角形，y %.2f～%.2f", m.tris(), m.bounds().lo.y, m.bounds().hi.y);
+        m = Mesh();
+        CHECK(build(R"({"type":"model","ao":false,"parts":[{"shape":"cylinder","radius":0.3,"height":2,"sides":8,"segments":6,"mods":[{"taper":0.5},{"twist":90},{"bend":40},{"subdivide":1},{"noise":0.02},{"weather":0.5}]},
+                     {"shape":"blob","items":[{"ball":[0,0.3,0,0.3]},{"cut":{"ball":[0.2,0.5,0,0.2]}}]},{"shape":"lathe","profile":[[0,0],[0.3,0.1],[0.4,0.4]],"mods":[{"solidify":0.02}]},
+                     {"shape":"tube","path":[[0,0,0],[1,1,0],[2,1,1]],"radius":[0.1,0.05],"smooth":4},{"shape":"extrude","outline":[[0,0],[1,0],[0.5,1]],"depth":0.2,"mods":[{"bevel":0.02},{"crease":30},{"smooth":2}]},
+                     {"shape":"plane","size":[1,1],"segments":[4,4],"at":[0,2,0]},{"shape":"cone","radius":0.2,"height":0.5,"glow":8}]})", m, err), "%s", err.c_str());
+        std::string why;
+        CHECK(meshSane(m, why) && m.tris() > 800, "各種形狀與修改器：%s（%zu 個三角形）", why.c_str(), m.tris());
+        m = Mesh();
+        CHECK(!build(R"({"type":"model","parts":[{"shape":"cube"}]})", m, err) && err.find("parts[0]") != std::string::npos && err.find("box") != std::string::npos, "不認得的形狀要說是哪個零件、有哪些可用：%s", err.c_str());
+        CHECK(!build(R"({"type":"model","parts":[{"shape":"box","mods":[{"bevle":0.1}]}]})", m, err) && err.find("bevel") != std::string::npos, "不認得的修改器要列出可用的：%s", err.c_str());
+        CHECK(!build(R"({"type":"model","parts":[{"parts":[{"shape":"box"}],"mods":[{"bevel":0.1}]}]})", m, err) && err.find("array") != std::string::npos, "整組零件只能用 array／mirror：%s", err.c_str());
+        CHECK(!build(R"({"type":"model"})", m, err) && !err.empty(), "沒有 parts 要回報錯誤");
+        CHECK(!build(R"({"type":"dragon"})", m, err) && err.find("rock") != std::string::npos, "不認得的道具種類要列出可用的：%s", err.c_str());
+        std::vector<std::string> warn;
+        Json typo = Json::parse(R"({"type":"model","parts":[{"shape":"box","sizee":[1,1,1],"note":"給人看的","mods":[{"bevel":0.02,"angel":20},{"array":3,"offset":[1,0,0]}]}]})");
+        CHECK(lintProp(typo, warn) && warn.size() == 2 && warn[0].find("parts[0].sizee") == 0 && warn[1].find("parts[0].mods[0].angel") == 0, "拼錯的欄位應該剛好抓到兩個，實際 %zu 個%s%s", warn.size(), warn.empty() ? "" : "：", warn.empty() ? "" : warn[0].c_str());
+        warn.clear();
+        Json fine = Json::parse(R"({"type":"tree","style":"birch","height":7,"seed":4})");
+        CHECK(lintProp(fine, warn) && warn.empty(), "正確的規格不該有提醒：%s", warn.empty() ? "" : warn[0].c_str());
+    }
+}
+
+// 世界：撒的東西不會擠在一起、密度不變、同一條規則有好幾種長相；具名的物件
+static void testArenaWet() {
+    printf("[戰場圍欄與濕地面]\n");
+    std::string err;
+    Json j = Json::parse(R"({"seed": 5, "extent": 512, "chunk": 64, "levels": 3, "terrain": {"amplitude": 0},
+        "models": {"gate": {"parts": [{"shape": "box", "size": [8, 5, 0.4]}]}},
+        "zones": [{"name": "a", "groundKind": "stone", "wet": 0.6}],
+        "structures": [{"type": "arena", "at": [0, 0], "half": 30, "gate": 10, "gateProp": "gate"},
+                       {"type": "rooms", "at": [150, 150], "wet": 1, "grid": ["####", "#..#", "####"]}]})", &err);
+    WorldRecipe r;
+    CHECK(err.empty() && r.load(j, &err), "%s", err.c_str());
+    int walls = 0, gates = 0, lights = 0, towers = 0, inGate = 0, outside = 0;
+    for (auto& p : r.placed) {
+        std::string t = r.props[p.prop].str("type", "");
+        f64 ax = mabs((f32)p.x), az = mabs((f32)p.z);
+        if (t == "wall") {
+            walls++;
+            if (mmin(ax, az) < 4.9 && mmax(ax, az) > 29) inGate++;          // 門口那 10 公尺不能有牆
+            if (mabs((f32)mmax(ax, az) - 30) > 0.01f) outside++;             // 牆都在邊上
+            if (mmin(ax, az) > 28.01f) outside++;                           // 不超出角落
+        } else if (t == "model") gates++;
+        else if (t == "tower") towers++;
+        if (p.lightRange > 0) lights++;
+    }
+    CHECK(walls == 4 * 2 * 7 && gates == 4 && towers == 4 && lights == 8, "戰場：牆 %d 段（要 56）、門 %d、塔 %d、燈 %d", walls, gates, towers, lights);
+    CHECK(inGate == 0 && outside == 0, "戰場的牆位置不對：擋住門口 %d 段、沒貼在邊上 %d 段", inGate, outside);
+    // 濕地面：材質種類的高 3 位元是濕的程度；房間裡用房間自己的
+    NodeData d; r.generate(0, 0, 0, d);
+    u8 k0 = d.col[3];
+    CHECK((k0 & 31) == K_STONE && (k0 >> 5) == 4, "分區的 wet 0.6 應該存成 4／7，種類還是 stone，實際 種類 %d 濕 %d", k0 & 31, k0 >> 5);
+    NodeData d2; r.generate(0, 2, 2, d2);
+    int wetRoom = 0;
+    for (size_t i = 0; i < d2.col.size() / 4; i++) if ((d2.col[i * 4 + 3] & 31) == K_TILE && (d2.col[i * 4 + 3] >> 5) == 7) wetRoom++;
+    CHECK(wetRoom > 0, "房間的 wet 1 沒有寫進地板");
+    Json bad = Json::parse(R"({"zones": [{"name": "a", "groundKind": "lava"}]})", &err);
+    WorldRecipe rb; std::string e2;
+    CHECK(!rb.load(bad, &e2) && e2.find("lava") != std::string::npos, "不認得的 groundKind 應該報錯：%s", e2.c_str());
+}
+
+static void testScatter() {
+    printf("[世界的散佈與具名物件]\n");
+    std::string err;
+    Json j = Json::parse(R"({"seed": 5, "extent": 512, "chunk": 64, "levels": 3, "terrain": {"amplitude": 0},
+        "models": {"hut": {"parts": [{"shape": "box", "size": [2, 2, 2]}]},
+                   "yard": {"parts": [{"prop": "hut", "at": [3, 0, 0]}, {"prop": {"type": "hut", "color": "#ff0000"}, "at": [-3, 0, 0]}, {"shape": "box"}]},
+                   "oak": {"type": "tree", "height": 8}},
+        "zones": [{"name": "a", "scatter": [{"prop": {"type": "rock"}, "density": 0.01, "slopeMax": 10}, {"prop": "oak", "density": 0.004, "slopeMax": 10}]}],
+        "structures": [{"type": "prop", "prop": "yard", "at": [400, 400]}]})", &err);
+    WorldRecipe r;
+    CHECK(err.empty() && r.load(j, &err), "%s", err.c_str());
+    // 石頭：三種長相（種子不同），編號連在一起
+    const ScatterRule& rock = r.zones[0].scatter[0];
+    const ScatterRule& oak = r.zones[0].scatter[1];
+    CHECK(rock.variants == 3 && r.props[rock.prop].i("seed", 1) != r.props[rock.prop + 1].i("seed", 1), "石頭預設應該有三種長相，實際 %d", (int)rock.variants);
+    CHECK(oak.variants == 3 && r.props[oak.prop].str("type", "") == "tree" && r.props[oak.prop].f("height", 0) == 8, "具名的別名（oak → tree）沒有換成內建種類");
+    int yard = -1;
+    for (size_t i = 0; i < r.props.size(); i++) if (r.props[i].str("type", "") == "model" && r.props[i]["parts"].size() == 3) yard = (int)i;
+    CHECK(yard >= 0 && r.props[yard]["parts"][0]["prop"]["type"].str() == "model" && r.props[yard]["parts"][1]["prop"].str("color", "") == "#ff0000", "物件裡用名字引用的零件沒有換成它的配方");
+    if (yard >= 0) { Mesh m; std::string e; CHECK(buildProp(r.props[yard], m, nullptr, &e) && m.bounds().hi.x > 3.9f && m.bounds().lo.x < -3.9f, "具名物件建不出來：%s", e.c_str()); }
+    // 256 m × 256 m：數量接近密度 × 面積，同一條規則的兩個之間至少隔 0.57 個平均間距
+    std::vector<std::pair<f64, f64>> pts[2];
+    int kinds[3] = {0, 0, 0};
+    for (i32 nz = -2; nz < 2; nz++) for (i32 nx = -2; nx < 2; nx++) {
+        NodeData d; r.generate(0, nx, nz, d);
+        for (auto& in : d.inst) {
+            int rule = in.prop >= rock.prop && in.prop < rock.prop + rock.variants ? 0 : in.prop >= oak.prop && in.prop < oak.prop + oak.variants ? 1 : -1;
+            if (rule < 0) continue;
+            pts[rule].push_back({nx * 64.0 + in.x, nz * 64.0 + in.z});
+            if (rule == 0) kinds[in.prop - rock.prop]++;
+        }
+    }
+    const f32 dens[2] = {0.01f, 0.004f};
+    for (int k = 0; k < 2; k++) {
+        f64 want = dens[k] * 256 * 256, dmin = 1e9;
+        for (size_t a = 0; a < pts[k].size(); a++) for (size_t b = a + 1; b < pts[k].size(); b++) {
+            f64 dx = pts[k][a].first - pts[k][b].first, dz = pts[k][a].second - pts[k][b].second;
+            dmin = mmin(dmin, (f64)msqrt((f32)(dx * dx + dz * dz)));
+        }
+        CHECK(mabs((f32)(pts[k].size() - want)) < want * 0.15, "規則 %d：應該約 %.0f 個，實際 %zu 個", k, want, pts[k].size());
+        CHECK(dmin >= 0.565 / msqrt(dens[k]), "規則 %d：最近的兩個只隔 %.2f m（應該至少 %.2f m）", k, dmin, 0.57 / msqrt(dens[k]));
+    }
+    CHECK(kinds[0] > 100 && kinds[1] > 100 && kinds[2] > 100, "三種長相應該都用到：%d／%d／%d", kinds[0], kinds[1], kinds[2]);
+    // 表頭往返之後道具表一樣（串流模式的前端拿到的是換好的配方）
+    WorldRecipe h;
+    CHECK(h.loadHeader(r.header(), &err) && h.props.size() == r.props.size() && h.props[yard >= 0 ? yard : 0].dump() == r.props[yard >= 0 ? yard : 0].dump(), "表頭往返後道具表不一樣");
+}
+
+// 人形：機關人（三種樣式）、骷髏，以及人類體型加上角、獠牙、尖耳
+static void testHumanoid() {
+    printf("[人形]\n");
+    auto build = [](const std::string& text, Character& c, std::string* err = nullptr) {
+        std::string e;
+        Json j = Json::parse(text, &e);
+        if (!e.empty()) { if (err) *err = e; return false; }
+        return buildCharacter(j, c, err);
+    };
+    const char* forms[4] = {R"("automaton")", R"({"type": "automaton", "style": "block"})", R"({"type": "automaton", "style": "doll"})", R"("skeleton")"};
+    const char* names[4] = {"板甲機關人", "方塊魔像", "木偶", "骷髏"};
+    for (int f = 0; f < 4; f++) {
+        size_t last = 0;
+        for (int d = 0; d <= 2; d++) {
+            std::string spec = std::string(R"({"form": )") + forms[f] + R"(, "detail": )" + std::to_string(d) + R"(, "body": {"height": 1.8}, "weapons": [{"type": "sword"}]})";
+            Character a, b;
+            std::string err, why;
+            double t0 = ms();
+            bool ok = build(spec, a, &err);
+            double dt = ms() - t0;
+            CHECK(ok, "%s detail %d 建不出來：%s", names[f], d, err.c_str());
+            if (!ok) continue;
+            CHECK(meshSane(a.mesh, why) && meshSane(a.lod, why) && meshSane(a.far, why), "%s detail %d：%s", names[f], d, why.c_str());
+            Aabb bb = a.mesh.bounds();
+            // 高度和體態一致、腳踩在地上；遠的版本面數比較少
+            CHECK(bb.hi.y > 1.8f * 0.97f && bb.hi.y < 1.8f * 1.12f && bb.lo.y > -0.03f && bb.lo.y < 0.03f, "%s detail %d 的高度範圍 %.2f～%.2f（身高 1.8）", names[f], d, bb.lo.y, bb.hi.y);
+            CHECK(a.far.tris() < a.mesh.tris() && a.lod.tris() <= a.mesh.tris() && a.far.tris() > 150, "%s detail %d 的三級面數 %zu／%zu／%zu", names[f], d, a.mesh.tris(), a.lod.tris(), a.far.tris());
+            CHECK(a.mesh.tris() >= last, "%s：detail %d 的面數（%zu）比前一級（%zu）少", names[f], d, a.mesh.tris(), last);
+            CHECK(d > 0 || a.mesh.tris() < 9000, "%s 的群眾版本有 %zu 個三角形（一場上百個會太重）", names[f], a.mesh.tris());
+            last = a.mesh.tris();
+            // 每個頂點的權重加起來是 255；零件是剛性的（只綁一根骨頭），所以權重不是 255 就是 0（武器、手也一樣）
+            bool wOk = true;
+            for (auto& v : a.mesh.v) if (v.w[0] + v.w[1] + v.w[2] + v.w[3] < 250 || v.j[0] >= B_COUNT) wOk = false;
+            CHECK(wOk, "%s detail %d 有頂點的蒙皮權重不對", names[f], d);
+            CHECK(build(spec, b) && meshHash(a.mesh) == meshHash(b.mesh) && meshHash(a.far) == meshHash(b.far), "%s detail %d 兩次生成的結果不一樣", names[f], d);
+            CHECK(dt < 3000, "%s detail %d 生成花了 %.0f ms", names[f], d, dt);
+            CHECK(a.weapon == "sword", "%s 的武器沒有掛上", names[f]);
+        }
+    }
+    // 體態一樣有效：壯的比瘦的寬，高的比矮的高
+    {
+        Character thin, wide, tall;
+        CHECK(build(R"({"form": "automaton", "body": {"height": 1.8, "build": 0.0}})", thin) && build(R"({"form": "automaton", "body": {"height": 1.8, "build": 1.0, "shoulders": 1.3}})", wide) && build(R"({"form": "skeleton", "body": {"height": 2.6}})", tall), "體態不同的人形建不出來");
+        Aabb a = thin.mesh.bounds(), b = wide.mesh.bounds(), c = tall.mesh.bounds();
+        CHECK(b.hi.x - b.lo.x > (a.hi.x - a.lo.x) * 1.12f, "壯的機關人（寬 %.2f）沒有比瘦的（寬 %.2f）寬", b.hi.x - b.lo.x, a.hi.x - a.lo.x);
+        CHECK(c.hi.y > 2.5f && c.hi.y < 2.9f, "2.6 m 的骷髏實際高 %.2f", c.hi.y);
+    }
+    // 人形也能穿衣服；不認得的種類要說清楚
+    {
+        Character bare, dressed, x;
+        std::string err;
+        CHECK(build(R"({"form": "skeleton", "detail": 1})", bare) && build(R"({"form": "skeleton", "detail": 1, "outfit": [{"type": "helmet"}, {"type": "cape"}]})", dressed) && dressed.mesh.tris() > bare.mesh.tris() + 200, "骷髏穿上頭盔與披風之後面數沒有增加");
+        CHECK(!build(R"({"form": "slime"})", x, &err) && err.find("slime") != std::string::npos && err.find("skeleton") != std::string::npos, "不認得的 form 的錯誤訊息：%s", err.c_str());
+        err.clear();
+        CHECK(!build(R"({"form": {"type": "automaton", "style": "mecha"}})", x, &err) && err.find("mecha") != std::string::npos && err.find("plate") != std::string::npos, "不認得的 style 的錯誤訊息：%s", err.c_str());
+    }
+    // 人類體型的非人特徵：角讓頭頂變高，尖耳讓頭變寬
+    {
+        Character plain, horned, eared;
+        CHECK(build(R"({"detail": 1, "hair": {"style": "bald"}})", plain) && build(R"({"detail": 1, "hair": {"style": "bald"}, "face": {"horns": 0.8, "tusks": 0.6}})", horned) && build(R"({"detail": 1, "hair": {"style": "bald"}, "face": {"ears": "long"}})", eared), "有角、尖耳的人物建不出來");
+        // 頭部的範圍（只看頭的骨頭綁的頂點）
+        auto headBox = [](const Character& c) { Aabb b; for (auto& v : c.mesh.v) if (v.j[0] == B_HEAD && v.w[0] > 200) b.add(v.p); return b; };
+        Aabb p = headBox(plain), h = headBox(horned), e = headBox(eared);
+        CHECK(h.hi.y > p.hi.y + 0.08f, "角沒有長出來（頭頂 %.3f → %.3f）", p.hi.y, h.hi.y);
+        CHECK(e.hi.x > p.hi.x + 0.02f, "尖耳沒有長出來（頭的半寬 %.3f → %.3f）", p.hi.x, e.hi.x);
+        CHECK(horned.mesh.tris() > plain.mesh.tris() + 60, "角與獠牙沒有增加面數");
+    }
+}
+
 int main(int argc, char** argv) {
     std::string dir = argc > 1 ? argv[1] : "examples";
     testCodecs();
+    testModeling();
+    testScatter();
+    testArenaWet();
+    testHumanoid();
     testGame(dir + "/action/game.json", "action", 1800);
     testGame(dir + "/shooter/game.json", "shooter", 1800);
     testMusou(dir + "/musou/game.json");

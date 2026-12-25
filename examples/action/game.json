@@ -56,7 +56,16 @@
         {"type": "tunic", "color": "#5a2a26", "sleeve": "long", "length": 0.4}, {"type": "pants", "color": "#2c2a28"},
         {"type": "boots", "color": "#1f1a17", "height": 0.5}, {"type": "cuirass", "color": "#4a4d52"},
         {"type": "pauldrons", "color": "#4a4d52"}, {"type": "helmet", "color": "#4a4d52"}, {"type": "greaves", "color": "#4a4d52"}],
-      "weapons": [{"type": "sword", "length": 1.0}, {"type": "shield", "hand": "L"}] }
+      "weapons": [{"type": "sword", "length": 1.0}, {"type": "shield", "hand": "L"}] },
+    "bones": { "detail": 0, "form": "skeleton",
+      "body": {"height": 1.74, "build": 0.4},
+      "outfit": [{"type": "helmet", "color": "#6a5a4a", "material": "rust", "open": true}, {"type": "pauldrons", "color": "#6a5a4a", "material": "rust", "side": "L"}],
+      "weapons": [{"type": "sword", "length": 0.95, "metal": "#8f8a80"}]
+    },
+    "golem": { "detail": 1, "form": {"type": "automaton", "style": "block", "glow": "#ffa63a"},
+      "body": {"height": 2.7, "build": 1.0, "shoulders": 1.25, "limbs": 1.3, "hands": 1.4, "head": 0.8},
+      "weapons": [{"type": "greatsword", "length": 2.1, "width": 0.2, "metal": "#6f6a62"}]
+    }
   },
   "projectiles": [{"name": "wave", "speed": 22, "life": 0.7, "radius": 0.9, "damage": 18, "knock": 5, "pierce": 20}],
   "archetypes": [
@@ -73,15 +82,22 @@
     {"name": "grunt", "character": "grunt", "style": "sword", "hp": 30, "run": 3.6, "attackEvery": 3.2, "guardChance": 0.12, "fleeBelow": 0.35, "shoutChance": 0.06, "leapChance": 0.2, "leap": "jump_attack",
      "ai": ["light1", "light2", "heavy1"], "moves": {"light1": {"damage": 5}, "light2": {"damage": 5}, "heavy1": {"damage": 9, "knock": 4}, "jump_attack": {"damage": 10, "knock": 4}}},
     {"name": "captain", "character": "captain", "style": "shield", "hp": 220, "run": 3.0, "mass": 1.6, "guardChance": 0.55, "attackEvery": 2.0, "score": 5,
-     "ai": ["light1", "light3", "bash"], "moves": {"light1": {"damage": 12}, "light3": {"damage": 15, "knock": 4}, "bash": {"damage": 10, "knock": 7, "flags": ["knockdown"]}}}
+     "ai": ["light1", "light3", "bash"], "moves": {"light1": {"damage": 12}, "light3": {"damage": 15, "knock": 4}, "bash": {"damage": 10, "knock": 7, "flags": ["knockdown"]}}},
+    {"name": "bones", "character": "bones", "style": "sword", "hp": 22, "run": 4.2, "attackEvery": 2.6, "guardChance": 0.05, "leapChance": 0.3, "leap": "jump_attack", "ai": ["light1", "light2", "light3"],
+     "moves": {"light1": {"damage": 5}, "light2": {"damage": 5}, "light3": {"damage": 7, "knock": 3}, "jump_attack": {"damage": 9, "knock": 4}}},
+    {"name": "golem", "character": "golem", "style": "greatsword", "hp": 900, "run": 2.2, "mass": 4, "attackEvery": 2.8, "guardChance": 0.1, "score": 15, "ai": ["light1", "light2", "heavy1"],
+     "moves": {"light1": {"damage": 20, "knock": 7}, "light2": {"damage": 20, "knock": 7}, "heavy1": {"damage": 32, "knock": 10, "flags": ["knockdown"]}}}
   ],
   "spawns": [
     {"archetype": "grunt", "at": [0, -26], "radius": 16, "count": 60, "interval": 0.05, "maxAlive": 60},
     {"archetype": "captain", "at": [0, -34], "radius": 5, "count": 1},
     {"archetype": "grunt", "wave": 1, "at": [0, -46], "radius": 22, "count": 90, "interval": 0.08, "maxAlive": 90},
     {"archetype": "captain", "wave": 1, "at": [0, -52], "radius": 6, "count": 2, "interval": 0.3},
+    {"archetype": "bones", "wave": 1, "at": [18, -50], "radius": 12, "count": 40, "interval": 0.1, "maxAlive": 40},
     {"archetype": "grunt", "wave": 2, "at": [0, -60], "radius": 26, "count": 160, "interval": 0.12, "maxAlive": 120},
-    {"archetype": "captain", "wave": 2, "at": [0, -70], "radius": 8, "count": 3, "interval": 0.3}
+    {"archetype": "captain", "wave": 2, "at": [0, -70], "radius": 8, "count": 3, "interval": 0.3},
+    {"archetype": "bones", "wave": 2, "at": [-20, -62], "radius": 14, "count": 60, "interval": 0.1, "maxAlive": 50},
+    {"archetype": "golem", "wave": 2, "at": [0, -78], "radius": 4, "count": 1}
   ],
   "objective": {"type": "defeat", "goal": 120},
   "player": {"archetype": "general", "at": [0, 0], "yaw": 0}

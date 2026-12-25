@@ -9,21 +9,26 @@
     （改 mygame/game.json）
     mooso check mygame/game.json            # 寫錯的地方、要注意的地方
     mooso character mygame/game.json hero /tmp/hero.png      # 看人物
+    mooso prop mygame/models/gate.json /tmp/gate.png         # 看一個道具或自己組的物件
     mooso motion mygame/game.json hero light1 /tmp/l1.png    # 看一段動作
     mooso shot mygame/game.json /tmp/world.png --top 60      # 看地圖（俯視）
     mooso run mygame/game.json --bot --seconds 60 --out /tmp/run   # 自動玩一場
+    mooso forge mygame/game.json                             # （有 Kimodo 的機器）把動作鍛造成自然的全身動作
     mooso export web mygame/game.json out/web                # 匯出
 
 每一步都有圖或數字可以看，不需要開視窗。改完一定要 `check` 和 `run --bot`。
+繪圖的指令加 `--gpu <顯示卡名稱的一部分>` 指定顯示卡（例如 `--gpu 3060`）；沒有顯示卡會用軟體繪圖，慢但結果相同。
 
 ## 主題（mooso describe <主題>）
 
 - `tutorial`   開發教學：從零做出一個遊戲、匯出部署、擴充引擎
 - `principles` 原理：人物、動作、世界、規則、繪圖、連線各自怎麼運作
 - `pack`       遊戲包的全部欄位：原型、招式、子彈、出生點、目標、鏡頭
-- `character`  人物：身材、服裝、頭髮、武器
+- `character`  人物與人形：身材、服裝、頭髮、五官、武器；機關人、魔像、木偶、骷髏（`form`）
+- `prop`       道具與場景物件：內建種類、用形狀加修改器自己組（物件配方）、遠近版本
 - `motion`     動作：內建的九種風格、自己寫招式
-- `world`      世界：地形、分區、室內隔間、營地、擺設、燈
+- `forge`      動作鍛造：用 Kimodo 把程序化動作補成自然的全身動作
+- `world`      世界：地形、分區、室內隔間、營地、戰場、擺設、燈、倒影
 - `deploy`     匯出：靜態網頁、Nomen Land 房間、Ubuntu 伺服器；世界串流；多人
 - `verify`     怎麼確認做對了：每個檢查指令的用法與看法
 

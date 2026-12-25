@@ -7,6 +7,7 @@
       "seed": 7, "extent": 4096, "chunk": 64, "levels": 6,
       "terrain": {"amplitude": 34, "scale": 420, "ridged": 0.35, "octaves": 5},
       "zones": [ … ], "regions": [ … ], "flatten": [ … ], "structures": [ … ],
+      "models": { … },
       "spawn": [0, 0]
     }
 
@@ -35,7 +36,8 @@
 
 第一個分區是預設的（整個世界）。其他分區要靠 `regions` 或建築的 `zone` 放到地圖上。
 `ground`／`ground2` 地面的兩種顏色、`rock` 陡坡的顏色、`groundKind`：grass sand snow stone ground concrete tile、
-`amplitude`／`roughness` 這一區地形起伏與粗糙的倍率。
+`amplitude`／`roughness` 這一區地形起伏與粗糙的倍率、
+`wet`（0–1）地面濕的程度：越濕越亮、顏色越深，倒影越清楚（雨後的石板路）。
 
 `env`（光與天氣，走進這一區時會慢慢變過去）：
 
@@ -50,8 +52,10 @@
 | `exposure` `autoExposure` `bloom` `shafts` `saturation` `contrast` `vignette` | 曝光與後製 |
 | `wind` | 風（樹和草擺動） |
 
-`scatter`（自動撒在地上的東西）：`prop`（見下面「擺設」）、`density`（每平方公尺幾個）、
-`clump`（成群的大小，公尺；0＝平均）、`scale` `[最小, 最大]`、`slopeMax`（太陡不長）、`above`／`below`（高度範圍）。
+`scatter`（自動撒在地上的東西）：`prop`（道具的規格，或 `models` 裡的名字）、`density`（每平方公尺幾個）、
+`clump`（成群的大小，公尺；0＝平均）、`scale` `[最小, 最大]`、`slopeMax`（太陡不長）、`above`／`below`（高度範圍）、
+`variants`（同一條規則換幾種長相：樹、松樹、石頭預設 3 種，其他 1 種）、
+`spacing`（0–0.6，兩個之間至少隔多遠，以平均間距為單位；預設 0.57，不會兩棵樹長在一起；0＝完全隨機）。
 
 ## regions：把分區放到地圖上
 
@@ -91,7 +95,8 @@
 | 空白 | 室外 |
 
 其他欄位：`center`（true＝`at` 是整棟的中心，預設）、`roof`（要不要屋頂）、`zone`（室內用哪個分區的光）、
-`wallKind`／`floorKind`（concrete tile wood stone …）、`ceiling`、`lampRange`、`blend`、`floorY`。
+`wallKind`／`floorKind`（concrete tile wood stone …）、`ceiling`、`lampRange`、`blend`、`floorY`、
+`wet`（0–1，地板濕的程度：剛拖過的磁磚會映出燈和人，見下面「倒影」）。
 室內要暗，就給它一個 `sun: 0`、`sky` 很低的分區。
 
 ### camp：營地
@@ -100,27 +105,45 @@
 
 一圈木牆（門朝南）、帳篷、旗子、火把（會發光）、瞭望塔、箱子。底下的地會自動整平。
 
+### arena：戰場
+
+    {"type": "arena", "at": [0, 0], "half": 38, "gate": 10, "gateProp": "gate", "bannerColor": "#a3261d"}
+
+方形的一圈木牆（邊長 2×`half`），四邊中間各開一個 `gate` 公尺寬的門；門的兩側有火把（會發光），
+牆邊插旗，四個角落外面各一座瞭望塔。`gateProp`：門口要放的東西（道具規格，或 `models` 裡的名字）。
+其他欄位：`wallHeight`（2.6）、`wallStyle`（palisade）、`torches`／`banners`／`towers`（true／false）、`blend`、`floorY`。
+適合和遊戲包的 `bounds`（角色不能離開的範圍）搭配：`half` 比 `bounds` 大幾公尺。
+
 ### prop：單一個擺設
 
     {"type": "prop", "prop": {"type": "tower", "height": 9}, "at": [40, -12], "yaw": 30, "scale": 1.2,
      "light": "#ffb060", "lightPower": 8, "lightRange": 12, "lightY": 3}
+    {"prop": "well", "at": [0, -70]}                    ← `models` 裡具名的物件；"type": "prop" 可以省略
+
+`lift`：離地多高。`light…`：在這個擺設上放一盞燈（營火、燈籠）。
+
+## models：自己組的物件
+
+    "models": {"well": "models/well.json", "gate": "models/gate.json",
+               "hut": {"parts": [{"shape": "box", "size": [3, 2.4, 3]}, …]}}
+
+名字 → 物件配方（直接寫，或寫檔名，相對於 `game.json` 的資料夾）。之後這個名字可以當成道具的種類，
+用在 `structures`、`scatter`、`arena` 的 `gateProp`，以及其他物件配方的零件裡。
+物件配方怎麼寫、怎麼單獨看（`mooso prop`）見 `prop`。
 
 ## 擺設的種類（prop 的 type）
 
-rock tree pine bush grass crate barrel tent banner torch fence wall pillar lamp machine pipe door tower，
-以及所有武器（見 character）。常用的參數：
+rock tree pine bush grass crate barrel tent banner torch fence wall pillar lamp machine pipe door tower、
+所有武器、`model`（物件配方），以及 `models` 裡的名字。每一種的參數、三級遠近版本、遮蔽烘焙、碰撞外框見 `prop`。
 
-| type | 欄位（預設） |
-|---|---|
-| `rock` `bush` | `size`、`seed`、`color`／`leaf` |
-| `tree` `pine` | `height`（5.5／7）、`seed`、`leaf`、`bark` |
-| `crate` `barrel` | `size`／`radius` `height`、`material`: wood／metal、`color`、`trim` |
-| `wall` | `length` 4、`height` 3、`thick` 0.6、`material`、`crenel`（城垛） |
-| `pillar` | `radius`、`height`、`sides` |
-| `lamp` | `style`: post／ceiling、`height`、`light`、`power` |
-| `tower` `tent` `banner` `torch` `fence` `machine` `pipe` `door` | `height`／`width`／`length`／`radius`、`color` |
+`seed` 不同，長出來的石頭和樹就不同（`scatter` 的 `variants` 就是自動換種子）。
 
-`seed` 不同，長出來的石頭和樹就不同。
+## 倒影
+
+光滑的表面（濕的地面、磁磚、金屬、上了漆的東西）會映出畫面上的東西：沿著反射方向在上一格的畫面裡找打到的地方。
+不需要設定，畫質 2 以上自動開。要看得到倒影，表面要夠光滑（粗糙度 0.3 以下最清楚，0.5 以上沒有）：
+磁磚本來就有一點，`wet` 給 0.3 以上很清楚；石頭、水泥、泥土要 0.7 以上；道具與服裝是 `rough` 低於 0.3。
+畫面外的東西映不出來（那裡會退回天空與環境光），所以倒影是加分的細節，不要讓玩法依賴它。
 
 ## markers
 

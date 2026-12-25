@@ -26,7 +26,7 @@ bool World::setHeader(const Json& j, std::string* err) {
 void World::clear() {
     for (auto& kv : nodes) freeNode(kv.second);
     nodes.clear(); selected.clear(); solids.clear();
-    for (auto& p : propMeshes) if (p.built && p.ok && gfx) { gfx->freeMesh(p.mesh); if (p.lod != p.mesh) gfx->freeMesh(p.lod); }
+    for (auto& p : propMeshes) if (p.built && p.ok && gfx) { gfx->freeMesh(p.mesh); if (p.lod != p.mesh) gfx->freeMesh(p.lod); if (p.far != p.lod) gfx->freeMesh(p.far); }
     propMeshes.clear();
     inFlight = 0; zoneInit_ = false;
 }
@@ -55,10 +55,11 @@ World::PropMesh& World::prop(int i) {
             p.ok = true;
             Aabb b = m.bounds(); p.radius = len(vmax(vabs(b.lo), vabs(b.hi)));
             if (gfx) {
-                p.mesh = p.lod = gfx->addMesh(m);
-                Json lo = recipe.props[i]; lo.set("lod", 1);
-                Mesh ml;
-                if (m.tris() > 120 && buildProp(lo, ml) && ml.tris() < m.tris() * 3 / 4) p.lod = gfx->addMesh(ml);
+                p.mesh = p.lod = p.far = gfx->addMesh(m);
+                Mesh ml, mf;
+                propLod(recipe.props[i], m, ml, &mf);
+                if (ml.tris() < m.tris()) p.lod = p.far = gfx->addMesh(ml);
+                if (mf.tris() < ml.tris()) p.far = gfx->addMesh(mf);
             }
         }
     }
@@ -84,7 +85,10 @@ void World::build(Node& n) {
         const u8* c = &d.col[((size_t)iz * R + ix) * 4];
         v.p = Vec3(ix * cell, d.heightAt(ix, iz), iz * cell);
         v.n = norm(Vec3(-d.slope[((size_t)iz * R + ix) * 2] / 32.0f, 1, -d.slope[((size_t)iz * R + ix) * 2 + 1] / 32.0f));
-        v.c = {c[0], c[1], c[2]}; v.kind = c[3]; v.rough = (u8)(kindRough(c[3]) * 255); v.metal = 0; v.param = 0; v.ao = 255;
+        u8 kd = c[3] & 31;
+        f32 wet = (c[3] >> 5) / 7.0f;           // 濕地板：粗糙度往下拉，顏色也深一點（吸了水）
+        v.c = {(u8)(c[0] * (1 - 0.25f * wet)), (u8)(c[1] * (1 - 0.25f * wet)), (u8)(c[2] * (1 - 0.25f * wet))};
+        v.kind = kd; v.rough = (u8)(mlerp(kindRough(kd), 0.06f, wet) * 255); v.metal = 0; v.param = 0; v.ao = 255;
     }
     m.idx.reserve((size_t)NODE_N * NODE_N * 6 + (size_t)NODE_N * 24);
     for (int iz = 0; iz < NODE_N; iz++) for (int ix = 0; ix < NODE_N; ix++) {
@@ -230,7 +234,8 @@ void World::draw(const Camera& cam, f32 aspect) {
             in.xf.m[3] += off.x; in.xf.m[7] += off.y; in.xf.m[11] += off.z;
             f32 d = msqrt(d2);
             in.tint[3] = msat((lim - d) / (lim * 0.12f));
-            gfx->draw(d > lodDist * mmax(ni.scale, 1.0f) ? p.lod : p.mesh, in);
+            f32 big = mmax(ni.scale, 1.0f);
+            gfx->draw(d > farDist * big ? p.far : d > lodDist * big ? p.lod : p.mesh, in);
             stats.inst++;
         }
         if (n->level == 0) for (auto& l : n->data.lights) {

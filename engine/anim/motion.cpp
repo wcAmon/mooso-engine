@@ -5,6 +5,9 @@
 
 namespace mo {
 
+// 動作烘焙的版本：改了程序化動作的算法（同一份規格烘出不同的結果）就加一，舊的鍛造資料會被認出來是過期的
+static const u64 MOTION_VERSION = 0x6d6f6f736f0001ULL;
+
 // ---------- Clip ----------
 RigPose Clip::at(f32 t) const {
     if (frames.empty()) return RigPose();
@@ -284,6 +287,7 @@ bool bakeStrokes(const Json& spec, const Json* poses, Clip& c, std::string* err)
     const Json& st = spec["strokes"];
     if (!st.isArr() || st.size() < 1) { if (err) *err = c.name + "：strokes 動作至少要有一下"; return false; }
     std::vector<Key> K;
+    std::vector<std::string> phrases;
     RigPose cur = base;
     f32 t = 0;
     K.push_back({0, cur, false});
@@ -298,6 +302,29 @@ bool bakeStrokes(const Json& spec, const Json* poses, Clip& c, std::string* err)
         f32 crouch = j.f("crouch", 0.05f * power);
         f32 fwd0 = cur[RP_ROOT_FWD], side0 = cur[RP_ROOT_SIDE], yaw0 = cur[RP_ROOT_YAW];
         ClipEvent ev; ev.name = "hit"; ev.kind = hashStr("hit"); ev.v[3] = (f32)i;
+        {   // 這一下的英文描述（給 Kimodo 的提示；@R／@L／@B 之後換成武器的名字）
+            std::string w = both ? "@B" : hand == "L" ? "@L" : "@R", ph;
+            std::string lead = hop > 0 ? "jumps up and " : lunge > 0.45f ? "lunges far forward and " : lunge > 0.16f ? "steps forward and " : lunge < -0.16f ? "steps back and " : crouch > 0.1f ? "crouches low and " : "";
+            if (j.has("spin")) ph = lead + "spins around a full turn to the " + (j["spin"].f(360) >= 0 ? "right" : "left") + ", sweeping " + w + " in a wide horizontal circle";
+            else {
+                bool th = j.has("thrust");
+                const Json& f0 = th ? j["thrust"] : j["from"]; const Json& f1 = th ? j["thrust"] : j["to"];
+                f32 a0 = f0.isArr() ? f0[0].f() : 70, e0 = f0.isArr() ? f0[1].f() : 60, a1 = f1.isArr() ? f1[0].f() : -80, e1 = f1.isArr() ? f1[1].f() : -40;
+                auto where = [](f32 az, f32 el) -> std::string {
+                    const char* sd = az > 28 ? "right" : az < -28 ? "left" : "";
+                    if (el > 100) return "above the head";
+                    if (el > 28) return *sd ? std::string("the upper ") + sd : std::string("the top");
+                    if (el < -28) return *sd ? std::string("the lower ") + sd : std::string("the bottom");
+                    return *sd ? std::string("the ") + sd : std::string("the front");
+                };
+                if (th) ph = lead + "thrusts " + w + " straight " + (e0 > 28 ? "upward" : e0 < -28 ? "downward" : "forward") + " with full reach";
+                else if (e0 > 100 || (e0 > 45 && mabs(a0) <= 28)) ph = lead + "raises " + w + " overhead and chops straight down";
+                else if (e1 > 45 && e0 < 0) ph = lead + "swings " + w + " upward from " + where(a0, e0) + " to " + where(a1, e1);
+                else if (mabs(e0) <= 28 && mabs(e1) <= 28) ph = lead + "swings " + w + " horizontally from " + where(a0, e0) + " to " + where(a1, e1);
+                else ph = lead + "slashes " + w + " diagonally from " + where(a0, e0) + " to " + where(a1, e1);
+            }
+            phrases.push_back(ph);
+        }
         if (j.has("spin")) {                       // 整個人轉一圈，武器橫在外面
             f32 spin = j["spin"].f(360);
             f32 sg = spin >= 0 ? 1.0f : -1.0f;
@@ -386,6 +413,18 @@ bool bakeStrokes(const Json& spec, const Json* poses, Clip& c, std::string* err)
     t += recover; K.push_back({t, e, false});
     ClipEvent ce; ce.name = "cancel"; ce.kind = hashStr("cancel"); ce.t = t - recover * spec.f("cancel", 0.85f);   // 這之後可以接下一招
     c.events.push_back(ce);
+    // 連續好幾下一樣的（或只是左右手輪流）合成一句，描述才不會又長又重複
+    auto sameHand = [](std::string x) { for (size_t k = 0; k + 1 < x.size(); k++) if (x[k] == '@' && x[k + 1] == 'L') x[k + 1] = 'R'; return x; };
+    for (size_t i = 0; i < phrases.size();) {
+        size_t n = 1;
+        bool alt = false;
+        while (i + n < phrases.size() && sameHand(phrases[i + n]) == sameHand(phrases[i])) { alt |= phrases[i + n] != phrases[i]; n++; }
+        std::string ph = phrases[i];
+        if (n > 1) ph += std::string(alt ? " with alternating hands" : "") + (n == 2 ? " twice" : n == 3 ? " three times in a row" : " again and again");
+        c.hint += (i ? ", then " : "") + ph;
+        i += n;
+    }
+    c.hint += ", then returns to a ready stance.";
     return finishKeys(K, spec, c);
 }
 
@@ -508,7 +547,145 @@ bool bakeClip(const Json& spec, const Json* poses, Clip& out, std::string* err) 
     f32 rate = spec.f("rate", 1);                 // 整段加速或放慢
     if (rate != 1 && rate > 0.01f) { out.fps *= rate; out.duration /= rate; for (auto& e : out.events) e.t /= rate; }
     addEvents(spec, out);
+    // 鍛造用的資料：種類、給 Kimodo 的描述、規格的雜湊
+    out.kind = type;
+    out.kimodo = spec["kimodo"];
+    if (type == "gait") {
+        f32 sp = spec.f("speed", 0.8f), dir = spec.f("direction", 0);
+        while (dir > 180) dir -= 360;
+        while (dir < -180) dir += 360;
+        if (mabs(dir) > 135) out.hint = sp > 1.4f ? "runs backwards." : "walks backwards carefully.";
+        else if (mabs(dir) > 45) out.hint = std::string(sp > 1.4f ? "runs sideways to the " : "steps sideways to the ") + (dir > 0 ? "right" : "left") + ", facing forward.";
+        else out.hint = sp > 3.0f ? "sprints forward at full speed, leaning into the run." : sp > 1.4f ? "runs forward at a steady pace." : sp > 0.5f ? "walks forward." : "walks forward slowly and carefully.";
+    } else if (type == "idle" || type == "keys") {
+        // 照名字猜是什麼動作。騰空、跳躍的動作不寫描述（不鍛造）：那些是物理在移動角色，Kimodo 會另外再跳一次
+        struct W { const char* k; const char* h; };
+        static const W WORDS[] = {
+            {"guard_break", "is hit hard while blocking, the guard is broken and the person stumbles backwards."},
+            {"guard_hit", "holds @R up in a guard and absorbs a heavy blow, sliding back slightly."},
+            {"guard", "holds @R up in front of the body in a defensive guard stance."}, {"block", "holds @R up in front of the body in a defensive guard stance."},
+            {"air", ""}, {"fall", ""}, {"jump", ""}, {"land", ""}, {"launch", ""},
+            {"getup", "gets up from lying on the back on the ground and stands in a ready stance."}, {"rise", "gets up from lying on the back on the ground and stands in a ready stance."},
+            {"knock", "is knocked down hard and falls flat onto the back."},
+            {"death", "is struck down, collapses and falls flat onto the back."}, {"die", "is struck down, collapses and falls flat onto the back."}, {"dead", ""}, {"down", ""},
+            {"stagger", "is hit hard in the chest and staggers two steps backwards."},
+            {"hurt", "is hit in the chest and flinches backwards."}, {"flinch", "is hit in the chest and flinches backwards."}, {"hit", "is hit in the chest and flinches backwards."},
+            {"dodge", "@D"}, {"evade", "@D"}, {"roll", "dives into a forward roll and gets back up."},
+            {"shout", "shouts loudly, raising @R high in the air."}, {"taunt", "shouts loudly, raising @R high in the air."}, {"roar", "roars with the arms spread wide."},
+            {"flee", "runs away in panic."}, {"reload", "reloads the gun."}, {"throw", "throws something forward with one hand."},
+            {"grab", "reaches forward, grabs someone with one hand and slams them down onto the ground."},
+        };
+        std::string low = out.name;
+        for (auto& ch : low) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+        bool found = false;
+        for (auto& w : WORDS) if (low.find(w.k) != std::string::npos) { out.hint = w.h; found = true; break; }
+        if (!found && type == "idle") out.hint = "stands in a ready combat stance, shifting weight slightly.";
+        if (out.hint == "@D" && !out.frames.empty()) {             // 閃避：看根運動往哪邊
+            const RigPose& e = out.frames.back();
+            f32 fw = e[RP_ROOT_FWD] - out.frames[0][RP_ROOT_FWD], sd = e[RP_ROOT_SIDE] - out.frames[0][RP_ROOT_SIDE];
+            out.hint = mabs(sd) > mabs(fw) ? std::string("quickly dodges with a side step to the ") + (sd > 0 ? "right." : "left.") : fw < 0 ? "quickly hops backwards to dodge." : "quickly dashes forward.";
+        }
+    }
+    out.hash = jsonHash(spec, poses ? jsonHash(*poses, MOTION_VERSION) : MOTION_VERSION);
     return true;
+}
+
+// ---------------------------------------------------------------- 鍛造出來的骨頭姿勢
+void Clip::poseAt(const Skeleton& sk, f32 t, Pose& out) const {
+    int n = (int)mmin(baked.size(), frames.size());
+    if (n < 1) { poseRest(sk, out); return; }
+    f32 f = t * fps, span = (f32)(n - 1);
+    if (loop && span > 0) f -= mfloor(f / span) * span;
+    f = mclamp(f, 0.0f, span);
+    int i = n > 1 ? mmin((int)f, n - 2) : 0;
+    f32 u = n > 1 ? f - i : 0;
+    const PoseKey& a = baked[i]; const PoseKey& b = baked[n > 1 ? i + 1 : i];
+    const f32 leg = sk.thigh + sk.shin;
+    out.hips = sk.rest[B_HIPS] + lerp(a.hips, b.hips, u) * leg;
+    for (int k = 0; k < B_BODY; k++) out.rot[k] = nlerp(a.rot[k], b.rot[k], u);
+    out.rot[B_PROP_R] = out.rot[B_HAND_R]; out.rot[B_PROP_L] = out.rot[B_HAND_L];
+    f32 cape = frames[i][RP_CAPE] + (frames[mmin(i + 1, n - 1)][RP_CAPE] - frames[i][RP_CAPE]) * u;
+    out.rot[B_BACK] = norm(out.rot[B_CHEST] * qx(cape * DEG));
+    for (int k = B_AUX0; k < B_COUNT; k++) out.rot[k] = sk.parent[k] >= 0 ? out.rot[sk.parent[k]] : out.rot[B_CHEST];
+    poseTwist(sk, out);
+}
+
+// 四元數 ↔ 48 位元：最大的那個分量不存（2 位元記是哪一個），其餘三個各 15 位元
+static void putQuat(Quat q, u8* o) {
+    f32 v[4] = {q.x, q.y, q.z, q.w};
+    int big = 0;
+    for (int k = 1; k < 4; k++) if (mabs(v[k]) > mabs(v[big])) big = k;
+    f32 sg = v[big] < 0 ? -1.0f : 1.0f;
+    u64 bits = (u64)big;
+    int sh = 2;
+    for (int k = 0; k < 4; k++) {
+        if (k == big) continue;
+        int iv = (int)mfloor(mclamp(v[k] * sg * 1.41421356f, -1.0f, 1.0f) * 16383.0f + 0.5f) + 16384;
+        bits |= (u64)(iv & 0x7fff) << sh; sh += 15;
+    }
+    for (int k = 0; k < 6; k++) o[k] = (u8)(bits >> (k * 8));
+}
+static Quat getQuat(const u8* o) {
+    u64 bits = 0;
+    for (int k = 0; k < 6; k++) bits |= (u64)o[k] << (k * 8);
+    int big = (int)(bits & 3), sh = 2;
+    f32 v[4], sum = 0;
+    for (int k = 0; k < 4; k++) {
+        if (k == big) continue;
+        v[k] = ((f32)((bits >> sh) & 0x7fff) - 16384.0f) / 16383.0f * 0.70710678f; sh += 15;
+        sum += v[k] * v[k];
+    }
+    v[big] = msqrt(mmax(1.0f - sum, 0.0f));
+    return norm(Quat(v[0], v[1], v[2], v[3]));
+}
+enum { POSEKEY_BYTES = 6 + (B_BODY - 2) * 6 };
+void packPoseKeys(const std::vector<PoseKey>& keys, std::vector<u8>& out) {
+    out.assign(keys.size() * POSEKEY_BYTES, 0);
+    for (size_t f = 0; f < keys.size(); f++) {
+        u8* o = &out[f * POSEKEY_BYTES];
+        const f32 h[3] = {keys[f].hips.x, keys[f].hips.y, keys[f].hips.z};
+        for (int k = 0; k < 3; k++) { int iv = (int)mfloor(mclamp(h[k], -3.99f, 3.99f) * 8192.0f + 0.5f); o[k * 2] = (u8)(iv & 255); o[k * 2 + 1] = (u8)((iv >> 8) & 255); }
+        o += 6;
+        for (int b = 0; b < B_BODY; b++) { if (b == B_TWIST_L || b == B_TWIST_R) continue; putQuat(keys[f].rot[b], o); o += 6; }
+    }
+}
+bool unpackPoseKeys(const u8* data, size_t size, size_t frames, std::vector<PoseKey>& out) {
+    out.clear();
+    if (!data || frames == 0 || size != frames * POSEKEY_BYTES) return false;
+    out.resize(frames);
+    for (size_t f = 0; f < frames; f++) {
+        const u8* o = data + f * POSEKEY_BYTES;
+        f32 h[3];
+        for (int k = 0; k < 3; k++) { i16 iv = (i16)(u16)(o[k * 2] | (o[k * 2 + 1] << 8)); h[k] = iv / 8192.0f; }
+        out[f].hips = Vec3(h[0], h[1], h[2]);
+        o += 6;
+        for (int b = 0; b < B_BODY; b++) { if (b == B_TWIST_L || b == B_TWIST_R) { out[f].rot[b] = Quat(); continue; } out[f].rot[b] = getQuat(o); o += 6; }
+    }
+    return true;
+}
+
+int offhandWrist(const Skeleton& sk, const RigPose& rp, const Pose& pose, Vec3& wrist) {
+    int off = rp[RP_OFFHAND] > 0.5f ? 0 : rp[RP_OFFHAND] < -0.5f ? 1 : -1;
+    if (off < 0) return -1;
+    int main = 1 - off, mode = (int)(rp[main ? RP_WEAPON : RP_WEAPON2] + 0.5f);
+    if (!mode) return -1;
+    Vec3 j[B_COUNT];
+    poseJoints(sk, pose, j);
+    int pb = main ? B_PROP_R : B_PROP_L, ha = off ? B_HAND_R : B_HAND_L, ua = off ? B_UARM_R : B_UARM_L, fa = off ? B_FARM_R : B_FARM_L;
+    Quat pq = norm(pose.rot[pb] * sk.restRot[pb]);
+    Vec3 along = rot(pq, rp[RP_OFFHAND] < 0 ? Vec3(0, 0, 1) : mode == 2 ? Vec3(0, 0, -1) : Vec3(0, 1, 0));
+    Vec3 w0 = j[pb] - rot(pose.rot[ha], sk.grip[off] - sk.rest[ha]);      // 握距為 0 時的手腕位置
+    f32 dist = rp[RP_OFF_DIST] * sk.height;
+    if (rp[RP_OFFHAND] > 0) dist = offhandSlide(w0 - j[ua], along, dist, (len(sk.rest[fa] - sk.rest[ua]) + len(sk.rest[ha] - sk.rest[fa])) * 0.97f, sk.scale);
+    wrist = w0 + along * dist;
+    return off;
+}
+void poseOffhand(const Skeleton& sk, const RigPose& rp, Pose& pose) {
+    Vec3 wrist;
+    int off = offhandWrist(sk, rp, pose, wrist);
+    if (off < 0) return;
+    poseLimbIk(sk, pose, off ? B_UARM_R : B_UARM_L, off ? B_FARM_R : B_FARM_L, off ? B_HAND_R : B_HAND_L, wrist);
+    poseTwist(sk, pose);
 }
 
 bool bakeMotionSet(const Json& spec, MotionSet& out, std::string* err) {

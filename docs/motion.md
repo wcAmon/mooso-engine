@@ -6,6 +6,10 @@
     mooso motion game.json <原型>                    # 列出這個原型所有的動作與長度
     mooso motion game.json <原型> <動作> out.png     # 畫成連續格來看
 
+這一頁講的是**程序化動作**：出手的時間、武器的路線、位移、判定都由它決定。
+有顯示卡和 Kimodo 的機器可以再用 `mooso forge` 替每一段補上自然的全身姿勢（重心、步法、腰與肩），
+武器的路線與判定不變；見 `forge`。有鍛造結果時 `mooso motion` 畫的是鍛造過的，加 `--proc` 畫這一頁寫的原本那一份。
+
 | style | 武器 | 招式 |
 |---|---|---|
 | `sword` `spear` `greatsword` | 單手劍、長槍、大劍（比較慢） | light1–6、heavy1–4、dash_attack、jump_attack |

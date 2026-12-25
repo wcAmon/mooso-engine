@@ -1,0 +1,123 @@
+{
+  "type": "model",
+  "color": "#7d7a74",
+  "material": "stone",
+  "rough": 0.95,
+  "solid": false,
+  "parts": [
+    {
+      "shape": "sphere",
+      "radius": [0.13, 0.09, 0.11],
+      "segments": 2,
+      "at": [0, 0, 0.52],
+      "mods": [
+        {
+          "subdivide": 1
+        },
+        {
+          "noise": 0.035,
+          "scale": 6,
+          "kind": "ridged"
+        },
+        {
+          "array": 9,
+          "around": "y",
+          "vary": 0.2,
+          "jitter": [0.03, 0, 0.03],
+          "turn": [10, 180, 10]
+        },
+        {
+          "weather": 0.5,
+          "scale": 5
+        }
+      ]
+    },
+    {
+      "shape": "cylinder",
+      "radius": 0.05,
+      "radius2": 0.04,
+      "height": 0.62,
+      "sides": 7,
+      "segments": 3,
+      "at": [0, 0.02, 0.33],
+      "rot": [-62, 0, 0],
+      "color": "#4a3525",
+      "material": "bark",
+      "mods": [
+        {
+          "noise": 0.012,
+          "scale": 9
+        },
+        {
+          "array": 6,
+          "around": "y",
+          "vary": 0.25,
+          "turn": [6, 12, 6]
+        }
+      ]
+    },
+    {
+      "shape": "blob",
+      "items": [
+        {
+          "ball": [0, 0.03, 0, 0.3, 0.05, 0.3]
+        },
+        {
+          "ball": [0.1, 0.06, 0.05, 0.09]
+        },
+        {
+          "ball": [-0.08, 0.05, -0.06, 0.08]
+        }
+      ],
+      "blend": 0.06,
+      "noise": {
+        "amount": 0.02,
+        "scale": 9
+      },
+      "color": "#2a2523",
+      "top": "#5a4e48",
+      "material": "plain",
+      "rough": 1.0
+    },
+    {
+      "shape": "cone",
+      "radius": 0.16,
+      "height": 0.55,
+      "sides": 8,
+      "segments": 5,
+      "at": [0, 0.1, 0],
+      "color": "#ff9a3c",
+      "glow": 9,
+      "mods": [
+        {
+          "twist": 110
+        },
+        {
+          "noise": 0.05,
+          "scale": 5,
+          "along": [1, 0, 0.4]
+        }
+      ]
+    },
+    {
+      "shape": "cone",
+      "radius": 0.09,
+      "height": 0.34,
+      "sides": 6,
+      "segments": 4,
+      "at": [0.03, 0.12, 0.02],
+      "color": "#ffe08a",
+      "glow": 14,
+      "mods": [
+        {
+          "twist": -80
+        },
+        {
+          "noise": 0.03,
+          "scale": 7,
+          "along": [0.3, 0, 1]
+        }
+      ]
+    }
+  ]
+}

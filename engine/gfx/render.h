@@ -53,6 +53,7 @@ struct Quality {
     f32 scale = 1;
     int msaa = 4, shadowRes = 2048, cascades = 3, shadowFilter = 2;
     bool hdr = true, prepass = true, ao = true, bloom = true, shafts = true, gi = true;
+    bool ssr = true;        // 螢幕空間的倒影（光滑的地板、水面、金屬映出畫面上的東西）
     f32 detailDist = 40, shadowDist = 120;
     int giBudget = 6000;
 };
@@ -120,13 +121,16 @@ struct Gfx {
     int W = 1, H = 1, sw = 0, sh = 0;
     f64 time = 0, origin[3] = {0, 0, 0};
     u32 frame = 0;
-    Prog pLit, pDepth, pSky, pPost, pAo, pBlur, pDown, pUp, pShaft, pLuma, pGiLight, pGiSum, pFx;
+    Prog pLit, pDepth, pSky, pPost, pAo, pBlur, pDown, pUp, pShaft, pLuma, pGiLight, pGiSum, pFx, pHist;
     GLuint uboFrame = 0, uboLights = 0, instVbo = 0, fxVao = 0, fxVbo = 0, emptyVao = 0;
     GLuint boneTex = 0; int boneRows = 0;
     GLuint shadowTex = 0, shadowFbo = 0, spotTex = 0, spotFbo = 0, gridTex = 0;
     int shadowRes = 0, shadowLayers = 0;
     GLuint msFbo = 0, msColor = 0, msDepth = 0, sceneFbo = 0, sceneTex = 0, depthTex = 0, ldrFbo = 0, ldrTex = 0, ldrDepth = 0;
-    Target ao[2], bloomT[6], shaftT, lumaT;
+    Target ao[2], bloomT[6], shaftT, lumaT, histT;
+    Mat4 prevVP;                // 上一格的鏡頭（倒影要把這一格的位置投影回上一格的畫面）
+    f64 prevCam[3] = {0, 0, 0};
+    bool histValid = false;
     int nBloom = 0, builtMsaa = -1; bool builtHdr = false;
     GiCascade gi[2];
     Vec3 giSun{0, 1, 0};

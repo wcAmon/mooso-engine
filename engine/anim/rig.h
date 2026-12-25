@@ -36,6 +36,20 @@ struct RigPose {
 };
 RigPose rigLerp(const RigPose& a, const RigPose& b, f32 t);
 
+// 另一隻手在長柄上會滑把：照編排的握距搆不到時，往主手那邊滑到搆得到的地方（揮長槍時前手本來就會滑）。
+// c：握距為 0 時那隻手的手腕位置減肩膀；along：武器的方向；nominal：編排的握距（公尺，負值是往柄尾）；reach：手臂能伸多遠。
+// 短的握距（劍柄、槍的護木，不到 20 公分）不滑。回傳實際的握距。
+inline f32 offhandSlide(Vec3 c, Vec3 along, f32 nominal, f32 reach, f32 scale) {
+    f32 an = mabs(nominal);
+    if (an < 0.2f * scale) return nominal;
+    f32 sg = nominal < 0 ? -1.0f : 1.0f;
+    Vec3 al = along * sg;
+    f32 b = dot(c, al), disc = b * b - dot(c, c) + reach * reach, s;
+    if (disc <= 0) s = -b;                          // 整條都搆不到：取最近的那一點
+    else { f32 r = msqrt(disc); s = mclamp(an, -b - r, -b + r); }
+    return sg * mclamp(s, mmin(0.13f * scale, an), an);
+}
+
 // 解出骨頭姿勢。結果是模型空間（不含根運動）。
 void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out);
 // 方向 (az, el)（度）→ 單位向量（模型空間，-Z 是前）

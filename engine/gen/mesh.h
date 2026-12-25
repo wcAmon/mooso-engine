@@ -36,6 +36,11 @@ struct Mesh {
     void weld(f32 eps = 1e-4f);        // 位置、法線、顏色、材質都一樣的頂點合併
 };
 
+// 減面：把三角形數降到 target 個左右（二次誤差法，和 Blender 的 Decimate › Collapse 相同）。
+// 只把頂點併到相鄰的頂點，所以顏色、材質、骨頭權重不變；會避開讓面翻過來的合併、保住開口的邊緣。
+// maxError：容許的形狀誤差（相對於物件大小，例如 0.02＝2%），超過就停，所以結果可能比 target 多。回傳剩下幾個三角形
+size_t decimate(Mesh& m, size_t target, f32 maxError = 1e9f);
+
 // 顯示卡用的頂點：32 位元組
 struct GpuVtx {
     f32 p[3];

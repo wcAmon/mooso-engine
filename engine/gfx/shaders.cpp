@@ -63,6 +63,8 @@ layout(std140) uniform Frame {
   vec4 uQuality;
   vec4 uMisc;
   vec4 uGrade;
+  mat4 uPrevViewProj;
+  vec4 uPrevCam;
 };
 struct Light { vec4 posRange; vec4 colorType; vec4 dirCone; vec4 extra; };
 layout(std140) uniform Lights { Light uLights[96]; };
@@ -118,7 +120,7 @@ vec3 aces(vec3 x) {
 vec3 grade(vec3 c, vec2 uv, vec2 frag) {
   float l = lum(c);
   c = mix(vec3(l), c, uGrade.x);
-  c = (c - 0.5) * uGrade.y + 0.5;
+  c = 0.18 * pow(max(c, 0.0) / 0.18, vec3(uGrade.y));      // contrast: power curve pivoting on mid grey, so shadows darken without clipping to black
   vec2 d = uv - 0.5;
   c *= 1.0 - uGrade.z * dot(d, d) * 1.6;
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
@@ -217,6 +219,7 @@ uniform sampler3D uGiB0;
 uniform sampler3D uGiA1;
 uniform sampler3D uGiB1;
 uniform sampler2D uAoTex;
+uniform sampler2D uHist;
 uniform mat4 uSpotMat[4];
 
 float tapSun(vec2 uv, float layer, float z) { return texture(uShadowMap, vec4(uv, layer, z)); }
@@ -258,7 +261,7 @@ float spotShadow(int idx, vec3 rel, vec3 N) {
   vec4 sc = uSpotMat[idx] * vec4(rel + N * 0.03, 1.0);
   if (sc.w <= 0.0) return 1.0;
   vec3 q = sc.xyz / sc.w;
-  // 四盞燈共用一張影子圖（2×2 格）。超出自己那一格的地方沒有影子資料：當成沒被擋住，靠近邊緣時慢慢淡出
+  // four spot lights share one shadow atlas (2x2). Outside its own cell there is no data: treat as unshadowed and fade near the border
   vec2 tile = vec2(float(idx & 1), float(idx >> 1)) * 0.5;
   vec2 e2 = abs((q.xy - tile) * 4.0 - 1.0);
   float edge = max(e2.x, e2.y);
@@ -334,6 +337,45 @@ vec3 giIrr(vec3 P, vec3 N, out float skyVis) {
   float p = 1.0 + 2.0 * r, aa = (1.0 - r) / (1.0 + r);
   vec3 irr = l0 * (aa + (1.0 - aa) * (p + 1.0) * pow(q, p));
   return mix(hemi, irr * uGiDim.w, cover);
+}
+// screen-space reflection: march along the reflection ray, project each step into the previous frame and compare depth.
+// uHist = previous frame at half resolution (rgb colour, a view depth). Returns rgb colour, a confidence
+vec4 ssr(vec3 P, vec3 R, vec3 Ng, float rough) {
+  if (uPrevCam.w < 0.5) return vec4(0.0);
+  float maxT = mix(56.0, 12.0, clamp(rough * 2.2, 0.0, 1.0));
+  vec3 O = P + Ng * (0.02 + 0.004 * length(P)) + uPrevCam.xyz;
+  vec2 hs = vec2(textureSize(uHist, 0));
+  float jit = ign(gl_FragCoord.xy + uMisc.x * 1.7);
+  const int NS = 30;
+  float t0 = 0.0, t1 = -1.0;
+  for (int i = 0; i < NS; i++) {
+    float f = (float(i) + jit) / float(NS);
+    float t = maxT * f * (0.12 + 0.88 * f);
+    vec4 c = uPrevViewProj * vec4(O + R * t, 1.0);
+    if (c.w < 0.08) break;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+    float z = texelFetch(uHist, ivec2(uv * hs), 0).a, d = c.w - z;
+    // behind something by less than its plausible thickness = hit; much further behind (e.g. passing behind
+    // the first-person weapon) = occluded on screen, keep marching
+    if (d > 0.0 && d < 0.35 + 0.05 * z + (t - t0)) { t1 = t; break; }
+    t0 = t;
+  }
+  if (t1 < 0.0) return vec4(0.0);
+  for (int i = 0; i < 5; i++) {
+    float t = 0.5 * (t0 + t1);
+    vec4 c = uPrevViewProj * vec4(O + R * t, 1.0);
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (c.w > texelFetch(uHist, ivec2(clamp(uv, 0.0, 0.9999) * hs), 0).a) t1 = t; else t0 = t;
+  }
+  vec4 c = uPrevViewProj * vec4(O + R * t1, 1.0);
+  vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  // rougher surfaces blur the reflection: average a few taps
+  vec2 br = (rough * 0.9 + 0.02) * vec2(0.03 * uScreen.y * uScreen.z, 0.03) * clamp(t1 / max(c.w, 0.5), 0.15, 1.0);
+  vec3 col = (texture(uHist, uv + br * vec2(0.7, 0.3)).rgb + texture(uHist, uv + br * vec2(-0.3, 0.7)).rgb + texture(uHist, uv + br * vec2(-0.7, -0.3)).rgb + texture(uHist, uv + br * vec2(0.3, -0.7)).rgb) * 0.25;
+  vec2 e = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(0.0), vec2(0.07), 1.0 - uv);
+  float w = e.x * e.y * (1.0 - smoothstep(0.82, 1.0, t1 / maxT)) * (1.0 - smoothstep(0.32, 0.5, rough));
+  return vec4(min(col, vec3(40.0)), w);
 }
 void main() {
   float alpha = vTint.a;
@@ -473,10 +515,14 @@ void main() {
   vec3 R = reflect(-V, N);
   vec3 env = skyColor(R, rough) * skyVis + irr * ((1.0 - skyVis) / PI);
   float so = clamp(pow(nv + aoAll, exp2(-16.0 * rough - 1.0)) - 1.0 + aoAll, 0.0, 1.0);
+  if (uQuality.z > 0.0 && rough < 0.5 && !thin) {
+    vec4 hit = ssr(vRel, R, Ng, rough);
+    env = mix(env, hit.rgb, hit.a * uQuality.z);
+  }
   col += env * envBRDF(s.f0, rough, nv) * so;
   col += emit;
   col += vec3(1.0, 0.85, 0.7) * vMisc.z;
-  col += (albedo * 0.7 + vec3(0.035)) * vMisc.w * (0.3 + 0.7 * pow(1.0 - nv, 2.0));      // 自己發一點光，邊緣比較亮（第一人稱手上的武器在暗處也要看得見輪廓）
+  col += (albedo * 0.7 + vec3(0.035)) * vMisc.w * (0.3 + 0.7 * pow(1.0 - nv, 2.0));      // self glow with a brighter rim (first-person weapon stays readable in the dark)
 
   float f = fogAmount(vRel);
   col = mix(col, fogColorAt(-V), f);
@@ -685,6 +731,23 @@ void main() {
     }
   }
   oColor = vec4(spot, wsum > 0.0 ? sun / wsum : 1.0);
+}
+)GLSL";
+
+// 把這一格的畫面縮成一半存起來，下一格的倒影要用：rgb 顏色、a 離鏡頭多遠（四個點裡最近的那個，細的東西才不會漏掉）
+const char* FS_HIST = R"GLSL(
+in vec2 vUv;
+layout(location=0) out vec4 oColor;
+uniform sampler2D uScene;
+uniform sampler2D uDepth;
+void main() {
+  vec2 px = uScreen.zw * 0.5;
+  float d = min(min(texture(uDepth, vUv + vec2(-px.x, -px.y)).r, texture(uDepth, vUv + vec2(px.x, -px.y)).r), min(texture(uDepth, vUv + vec2(-px.x, px.y)).r, texture(uDepth, vUv + vec2(px.x, px.y)).r));
+  float z = d * 2.0 - 1.0;
+  float vz = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - z * (uProj.y - uProj.x));
+  vec3 c = texture(uScene, vUv).rgb;
+  if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0);
+  oColor = vec4(min(c, vec3(48.0)), vz);
 }
 )GLSL";
 

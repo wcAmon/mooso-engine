@@ -21,8 +21,8 @@ option(MOOSO_STATIC_SERVER "把 mooso-server 靜態連結" ON)
 # 不碰繪圖的部分：生成（人物、道具、動作、世界）、規則、網路、後端
 add_library(mooso_core STATIC
   engine/core/json.cpp engine/core/png.cpp
-  engine/gen/mesh.cpp engine/gen/skeleton.cpp engine/gen/poly.cpp engine/gen/props.cpp engine/gen/body.cpp
-  engine/anim/rig.cpp engine/anim/motion.cpp engine/anim/library.cpp engine/anim/animator.cpp
+  engine/gen/mesh.cpp engine/gen/lod.cpp engine/gen/skeleton.cpp engine/gen/poly.cpp engine/gen/props.cpp engine/gen/model.cpp engine/gen/flora.cpp engine/gen/body.cpp engine/gen/humanoid.cpp
+  engine/anim/rig.cpp engine/anim/motion.cpp engine/anim/library.cpp engine/anim/animator.cpp engine/anim/kimodo.cpp
   engine/world/recipe.cpp engine/world/solids.cpp
   engine/sim/sim.cpp
   engine/app/gamedef.cpp
@@ -38,10 +38,10 @@ add_library(mooso_gfx STATIC
   platform/native/egl.cpp platform/native/gl_dyn.cpp)
 target_link_libraries(mooso_gfx PUBLIC mooso_core ${CMAKE_DL_LIBS})
 
-add_executable(mooso cli/main.cpp cli/visual.cpp)
+add_executable(mooso cli/main.cpp cli/visual.cpp cli/forge.cpp)
 target_link_libraries(mooso PRIVATE mooso_gfx pthread)
 
-add_executable(mooso-server cli/main.cpp)
+add_executable(mooso-server cli/main.cpp cli/forge.cpp)
 target_compile_definitions(mooso-server PRIVATE MOOSO_NO_GFX)
 target_link_libraries(mooso-server PRIVATE mooso_core pthread)
 if(MOOSO_STATIC_SERVER)

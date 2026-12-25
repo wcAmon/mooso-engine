@@ -85,6 +85,13 @@ bool GameDef::build(const Json& p, const WorldRecipe* recipe, std::string* err, 
                 merged.set("poses", poses);
                 if (!bakeMotionSet(merged, ms, &e)) return fail("動作 " + q.str("motions", a.style) + "：" + e);
             }
+            // 鍛造過的全身動作（forge.json）：規格的雜湊對得上才用；伺服器只跑規則，不需要
+            const Json& fg = p["forge"]["sets"][mkey.c_str()];
+            if (meshes && fg.isObj()) for (auto& c : ms.clips) {
+                const Json& fe = fg[c.name.c_str()];
+                std::vector<u8> bytes;
+                if (fe.isObj() && fe.str("h", "") == hex64(c.hash) && unbase64(fe.str("d", ""), bytes)) unpackPoseKeys(bytes.data(), bytes.size(), c.frames.size(), c.baked);
+            }
             motions.push_back(ms); motionKeys.push_back(mkey);
             va.motion = (int)motions.size() - 1;
         }

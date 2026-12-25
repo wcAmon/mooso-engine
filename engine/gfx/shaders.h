@@ -14,6 +14,7 @@ extern const char* FS_DOWN;     // 泛光：縮小
 extern const char* FS_UP;       // 泛光：放大
 extern const char* FS_SHAFT;    // 空氣中的光束
 extern const char* FS_LUMA;     // 自動曝光：量平均亮度
+extern const char* FS_HIST;     // 把這一格的畫面與深度縮小存起來（下一格的倒影用）
 extern const char* FS_GI_LIGHT; // 探針：每條射線打到的點重新打光
 extern const char* FS_GI_SUM;   // 探針：把射線加總成球諧
 extern const char* VS_FX;       // 特效（公告板、光帶）

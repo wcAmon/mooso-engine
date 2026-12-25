@@ -225,12 +225,49 @@ Json envTo(const Env& e) {
 }
 u8 clsFor(const std::string& type) {
     if (type == "tree" || type == "pine" || type == "tower" || type == "wall" || type == "tent" || type == "pillar") return 2;
-    if (type == "rock" || type == "banner" || type == "machine" || type == "fence" || type == "lamp") return 1;
+    if (type == "rock" || type == "banner" || type == "machine" || type == "fence" || type == "lamp" || type == "model") return 1;
     return 0;
 }
+Json* field(Json& o, const char* key) { for (size_t i = 0; i < o.k.size(); i++) if (o.k[i] == key) return &o.a[i]; return nullptr; }
 }  // namespace
 
-int WorldRecipe::propIndex(const Json& spec) {
+Json WorldRecipe::resolveProp(const Json& spec, int depth) const {
+    Json out = spec;
+    std::string ty = spec.str("type", "");
+    if (depth < 6 && models.isObj() && models[ty.c_str()].isObj()) {
+        out = models[ty.c_str()];
+        if (!out.has("type")) out.set("type", "model");
+        for (size_t i = 0; i < spec.k.size(); i++) if (spec.k[i] != "type") out.set(spec.k[i], spec.a[i]);
+        if (out.str("type", "") != ty) return resolveProp(out, depth + 1);      // 別名可以再指到別的名字；和自己同名（改內建種類的預設值）就到此為止
+    }
+    if (depth < 6 && out.str("type", "") == "model") if (Json* ps = field(out, "parts")) resolveParts(*ps, depth);
+    return out;
+}
+void WorldRecipe::resolveParts(Json& parts, int depth) const {
+    if (!parts.isArr()) return;
+    for (Json& p : parts.a) {
+        if (!p.isObj()) continue;
+        if (Json* pr = field(p, "prop")) {
+            Json spec = pr->isObj() ? *pr : Json::obj();
+            if (pr->isStr()) spec.set("type", pr->str());
+            if (pr->isObj() || pr->isStr()) *pr = resolveProp(spec, depth + 1);
+        }
+        if (Json* sub = field(p, "parts")) resolveParts(*sub, depth + 1);
+        if (Json* mods = field(p, "mods")) {
+            if (!mods->isArr()) continue;
+            for (Json& md : mods->a) {
+                if (!md.isObj() || md.k.empty() || md.k[0] != "scatter" || !md.a[0].isObj()) continue;
+                Json one = Json::arr();
+                one.push(md.a[0]);
+                resolveParts(one, depth + 1);
+                md.a[0] = one.a[0];
+            }
+        }
+    }
+}
+
+int WorldRecipe::propIndex(const Json& spec0) {
+    Json spec = resolveProp(spec0);
     std::string key = spec.dump();
     for (size_t i = 0; i < props.size(); i++) if (props[i].dump() == key) return (int)i;
     props.push_back(spec);
@@ -245,13 +282,16 @@ bool WorldRecipe::load(const Json& j, std::string* err) {
     levels = j.i("levels", 5);
     const Json& t = j["terrain"];
     base = t.f("base", 0); amplitude = t.f("amplitude", 26); scale = t.f("scale", 340); ridged = t.f("ridged", 0.25f); warp = t.f("warp", 40); octaves = t.i("octaves", 5); edgeFall = t.f("edgeFall", 0);
+    models = j["models"];
     const Json& zs = j["zones"];
     for (size_t i = 0; i < zs.size() && i < 8; i++) {
         const Json& z = zs[i];
         Zone q; q.name = z.str("name", "zone");
         envFrom(z["env"], q.env);
         q.ground = z.color("ground", q.ground); q.ground2 = z.color("ground2", q.ground); q.rock = z.color("rock", q.rock);
+        if (kindByName(z.str("groundKind", "grass").c_str()) < 0) { if (err) *err = "分區「" + q.name + "」的 groundKind「" + z.str("groundKind", "") + "」不認得（可用：grass sand ground stone snow concrete tile wood …）"; return false; }
         q.groundKind = (u8)kindByName(z.str("groundKind", "grass").c_str());
+        q.wet = (u8)(msat(z.f("wet", 0)) * 7 + 0.5f);
         q.amplitude = z.f("amplitude", 1); q.roughness = z.f("roughness", 1);
         const Json& sc = z["scatter"];
         for (size_t k = 0; k < sc.size(); k++) {
@@ -260,7 +300,17 @@ bool WorldRecipe::load(const Json& j, std::string* err) {
             Json spec = s["prop"].isObj() ? s["prop"] : Json::obj();
             if (s["prop"].isStr()) spec.set("type", s["prop"].str());
             r.prop = (u16)propIndex(spec);
-            r.cls = (u8)s.i("class", clsFor(spec.str("type", "")));
+            // 同一種東西做幾個不同的種子，撒出來才不會每一棵都一樣（樹、石頭預設三種）
+            std::string ty = props[r.prop].str("type", "");
+            int nv = mclamp(s.i("variants", ty == "tree" || ty == "pine" || ty == "rock" ? 3 : 1), 1, 8);
+            for (int v = 1; v < nv; v++) {
+                Json sv = spec;
+                sv.set("seed", spec.i("seed", 1) + v * 7);
+                if (propIndex(sv) != r.prop + v) { nv = v; break; }       // 表裡已經有一樣的（編號接不起來）：就用到這裡
+            }
+            r.variants = (u8)nv;
+            r.spacing = mclamp(s.f("spacing", 0.57f), 0.0f, 0.6f);
+            r.cls = (u8)s.i("class", clsFor(ty));
             r.density = s.f("density", 0.002f); r.scaleMin = s["scale"][0].f(0.8f); r.scaleMax = s["scale"][1].f(1.25f);
             r.slopeMax = s.f("slopeMax", 0.6f); r.clump = s.f("clump", 0); r.hMin = s.f("above", -1e9f); r.hMax = s.f("below", 1e9f);
             q.scatter.push_back(r);
@@ -290,7 +340,9 @@ bool WorldRecipe::load(const Json& j, std::string* err) {
             for (auto& row : r.grid) row.resize((size_t)r.w, ' ');
             if (s.boolean("center", true)) { r.x -= r.w * r.cell * 0.5f; r.z -= r.d * r.cell * 0.5f; }
             r.wall = s.color("wall", r.wall); r.floor = s.color("floor", r.floor); r.ceil = s.color("ceiling", r.ceil);
+            if (kindByName(s.str("wallKind", "concrete").c_str()) < 0 || kindByName(s.str("floorKind", "tile").c_str()) < 0) { if (err) *err = "rooms 的 wallKind／floorKind「" + s.str("wallKind", "") + "／" + s.str("floorKind", "") + "」不認得（可用：concrete tile wood stone ground …）"; return false; }
             r.wallKind = (u8)kindByName(s.str("wallKind", "concrete").c_str()); r.floorKind = (u8)kindByName(s.str("floorKind", "tile").c_str());
+            r.wet = (u8)(msat(s.f("wet", 0)) * 7 + 0.5f);
             if (s.has("lampColor")) r.lampColor = s["lampColor"].isStr() ? rgb2lin(s["lampColor"].color()) * s.f("lampPower", 60) : s["lampColor"].vec3(r.lampColor);
             r.lampRange = s.f("lampRange", 13);
             r.zone = s.has("zone") ? zoneByName(s["zone"]) : -1;
@@ -321,13 +373,42 @@ bool WorldRecipe::load(const Json& j, std::string* err) {
             for (int k = 0; k < 8; k++) { f32 a = 2 * PI * k / 8 + 0.2f; Placed p; p.prop = (u16)(k % 2 ? bi : oi); p.cls = 1; p.x = sx + msin(a) * rad * 0.82f; p.z = sz - mcos(a) * rad * 0.82f; p.yaw = -a;
                 if (!(k % 2)) { p.light = Vec3(7.5f, 4.2f, 1.6f); p.lightRange = 11; p.lightY = 1.9f; } placed.push_back(p); }
             for (int k = 0; k < 6; k++) { f32 a = hashf(k, 7, seed + (u32)i) * 2 * PI, rr = rad * (0.2f + 0.3f * hashf(k, 9, seed + (u32)i)); Placed p; p.prop = (u16)ci; p.cls = 0; p.x = sx + msin(a) * rr; p.z = sz - mcos(a) * rr; p.yaw = a * 3; placed.push_back(p); }
+        } else if (type == "arena") {              // 戰場：方形的一圈木牆，四邊中間各開一個門，門邊有火把，牆邊插旗，四角有瞭望塔
+            f32 half = s.f("half", 36), gate = mclamp(s.f("gate", 10), 0.0f, half * 2 - 8);
+            Flatten f; f.x = sx; f.z = sz; f.radius = half * 1.42f + 6; f.blend = s.f("blend", 30); f.keepHeight = !s.has("floorY"); f.height = s.f("floorY", 0); flats.push_back(f);
+            Json wall = Json::obj(); wall.set("type", "wall"); wall.set("length", 4.0); wall.set("height", s.f("wallHeight", 2.6f)); wall.set("style", s.str("wallStyle", "palisade"));
+            Json banner = Json::obj(); banner.set("type", "banner"); if (s.has("bannerColor")) banner.set("color", s["bannerColor"]);
+            Json torch = Json::obj(); torch.set("type", "torch"); torch.set("height", 1.9);
+            Json tower = Json::obj(); tower.set("type", "tower");
+            int wi = propIndex(wall), bi = propIndex(banner), oi = propIndex(torch), wo = propIndex(tower);
+            int gi = -1;
+            if (s.has("gateProp")) { Json g = s["gateProp"].isObj() ? s["gateProp"] : Json::obj(); if (s["gateProp"].isStr()) g.set("type", s["gateProp"].str()); gi = propIndex(g); }
+            const bool torches = s.boolean("torches", true), banners = s.boolean("banners", true), towers = s.boolean("towers", true);
+            const f32 run = half - gate * 0.5f;                         // 門邊到角落的那一段牆
+            const int nseg = mmax(1, (int)mceil(run / 4.0f - 1e-3f));
+            for (int k = 0; k < 4; k++) {
+                const f32 a = PI * 0.5f * k, nx = msin(a), nz = -mcos(a), tx = mcos(a), tz = msin(a);     // n 朝外、t 沿著牆
+                auto put = [&](int prop, f32 along, f32 inset, f32 yaw, u8 cls) -> Placed& {
+                    Placed p; p.prop = (u16)prop; p.cls = cls; p.x = sx + nx * (half - inset) + tx * along; p.z = sz + nz * (half - inset) + tz * along; p.yaw = yaw; placed.push_back(p); return placed.back();
+                };
+                for (int side = -1; side <= 1; side += 2) {
+                    for (int q = 0; q < nseg; q++) {                     // 牆一段 4 公尺；湊不滿整數段時，各段平均地互相疊一點
+                        f32 c = gate * 0.5f + 2 + (nseg > 1 ? q * (run - 4) / (nseg - 1) : (run - 4) * 0.5f);
+                        put(wi, side * c, 0, -a, 2);
+                    }
+                    if (torches) { Placed& t = put(oi, side * (gate * 0.5f + 1.2f), 1.6f, -a, 1); t.light = Vec3(7.5f, 4.2f, 1.6f); t.lightRange = 12; t.lightY = 2.2f; }
+                    if (banners) { put(bi, side * (gate * 0.5f + run * 0.5f), 1.2f, -a + PI * 0.5f, 1); put(bi, side * (half - 2.2f), 2.2f, -a + PI * 0.5f, 1); }
+                }
+                if (gi >= 0) put(gi, 0, 0, -a, 2);
+                if (towers) { Placed p; p.prop = (u16)wo; p.cls = 2; p.x = sx + (nx + tx) * (half + 3); p.z = sz + (nz + tz) * (half + 3); p.yaw = -a; placed.push_back(p); }
+            }
         } else if (type == "prop" || s.has("prop")) {
             Json spec = s["prop"].isObj() ? s["prop"] : Json::obj();
             if (s["prop"].isStr()) spec.set("type", s["prop"].str());
-            Placed p; p.prop = (u16)propIndex(spec); p.cls = (u8)s.i("class", clsFor(spec.str("type", ""))); p.x = sx; p.z = sz; p.yaw = s.f("yaw", 0) * DEG; p.scale = s.f("scale", 1); p.lift = s.f("lift", 0);
+            Placed p; p.prop = (u16)propIndex(spec); p.cls = (u8)s.i("class", clsFor(props[p.prop].str("type", ""))); p.x = sx; p.z = sz; p.yaw = s.f("yaw", 0) * DEG; p.scale = s.f("scale", 1); p.lift = s.f("lift", 0);
             if (s.has("light")) { p.light = s["light"].isStr() ? rgb2lin(s["light"].color()) * s.f("lightPower", 8) : s["light"].vec3(); p.lightRange = s.f("lightRange", 10); p.lightY = s.f("lightY", 2); }
             placed.push_back(p);
-        } else { if (err) *err = "不認得的建築種類：" + type + "（可用：rooms、camp、prop）"; return false; }
+        } else { if (err) *err = "不認得的建築種類：" + type + "（可用：rooms、camp、arena、prop）"; return false; }
     }
     for (auto& r : rooms) r.floorY = height(r.x + r.w * r.cell * 0.5f, r.z + r.d * r.cell * 0.5f) + 0.02f;
     spawn = j["spawn"].vec3(Vec3(0, 0, 0));
@@ -462,7 +543,9 @@ void WorldRecipe::generate(int level, i32 nx, i32 nz, NodeData& o) const {
         }
         u8 kind = slope + n2 * 0.15f > 0.78f ? (u8)K_STONE : zones[best].groundKind;
         const Rooms* rm = roomsAt(x, z);
-        if (rm) { c = Vec3(rm->floor.r, rm->floor.g, rm->floor.b); kind = rm->floorKind; }
+        u8 wet = zones[best].wet;
+        if (rm) { c = Vec3(rm->floor.r, rm->floor.g, rm->floor.b); kind = rm->floorKind; wet = rm->wet; }
+        kind = (u8)((kind & 31) | (wet << 5));      // 材質種類只用到低 5 位元，高 3 位元放「濕的程度」
         u8* p = &o.col[((size_t)iz * R + ix) * 4];
         p[0] = (u8)mclamp(c.x, 0.0f, 255.0f); p[1] = (u8)mclamp(c.y, 0.0f, 255.0f); p[2] = (u8)mclamp(c.z, 0.0f, 255.0f); p[3] = kind;
     }
@@ -472,13 +555,31 @@ void WorldRecipe::generate(int level, i32 nx, i32 nz, NodeData& o) const {
     for (size_t zi = 0; zi < zones.size(); zi++) for (size_t ri = 0; ri < zones[zi].scatter.size(); ri++) {
         const ScatterRule& r = zones[zi].scatter[ri];
         if (r.cls < level) continue;
-        f64 cs = 1.0 / msqrt(mmax(r.density, 1e-6f));
+        // 太近的兩個只留一個（留雜湊值大的），所以不會有兩棵樹長在一起；這樣會少掉一些，格子先縮小補回來。
+        // 0.7 個格子以內算太近時會留下 66.4%，格子縮成 √0.664 倍密度就不變；最小間距是平均間距的 0.57 倍。
+        // 每個點只看隔壁八格，所以每個節點各算各的也接得起來（Poisson-disk 的效果，但不需要整張圖一起算）
+        f64 cs0 = 1.0 / msqrt(mmax(r.density, 1e-6f));
+        f64 k = mclamp(r.spacing / 0.57f, 0.0f, 1.05f) * 0.7;                // 幾個格子以內算太近
+        f64 keepF = 1 - 0.686 * k * k;                                       // 存活率（模擬量出來的近似式：k=0.7 時 0.664）
+        f64 cs = cs0 * msqrt((f32)keepF), rmin2 = (k * cs) * (k * cs);
         i64 x0 = (i64)mfloor((f32)(ox / cs)), x1 = (i64)mfloor((f32)((ox + size) / cs)), z0 = (i64)mfloor((f32)(oz / cs)), z1 = (i64)mfloor((f32)((oz + size) / cs));
         u32 rs = seed * 7919u + (u32)zi * 131u + (u32)ri * 17u;
+        auto cand = [&](i64 ccx, i64 ccz, f64& px, f64& pz) { u32 h = hash3((u32)ccx, (u32)ccz, rs); px = (ccx + (h & 1023) / 1024.0) * cs; pz = (ccz + ((h >> 10) & 1023) / 1024.0) * cs; return h; };
         for (i64 cz = z0; cz <= z1; cz++) for (i64 cx = x0; cx <= x1; cx++) {
-            u32 hsh = hash3((u32)cx, (u32)cz, rs);
-            f64 x = (cx + (hsh & 1023) / 1024.0) * cs, z = (cz + ((hsh >> 10) & 1023) / 1024.0) * cs;
+            f64 x, z;
+            u32 hsh = cand(cx, cz, x, z);
             if (x < ox || x >= ox + size || z < oz || z >= oz + size) continue;
+            if (k > 0) {
+                u32 pri = hash32(hsh + 7);
+                bool crowded = false;
+                for (int dz = -1; dz <= 1 && !crowded; dz++) for (int dx = -1; dx <= 1; dx++) {
+                    if (!dx && !dz) continue;
+                    f64 qx, qz;
+                    u32 hq = cand(cx + dx, cz + dz, qx, qz);
+                    if ((qx - x) * (qx - x) + (qz - z) * (qz - z) < rmin2 && hash32(hq + 7) > pri) { crowded = true; break; }
+                }
+                if (crowded) continue;
+            }
             f32 w[8]; zoneWeights(x, z, w);
             f32 keep = w[zi];
             if (r.clump > 0) keep *= msmooth(0.45f, 0.65f, vnoise(x / r.clump, z / r.clump, rs + 3));
@@ -493,8 +594,8 @@ void WorldRecipe::generate(int level, i32 nx, i32 nz, NodeData& o) const {
             if (h < r.hMin || h > r.hMax) continue;
             f32 sx = (localH(x + 1.5, z) - h) / 1.5f, sz = (localH(x, z + 1.5) - h) / 1.5f;
             if (sx * sx + sz * sz > r.slopeMax * r.slopeMax) continue;
-            NodeInst in; in.prop = r.prop; in.cls = r.cls; in.x = (f32)(x - ox); in.z = (f32)(z - oz); in.y = h - 0.05f;
             u32 h2 = hash32(hsh + 2);
+            NodeInst in; in.prop = (u16)(r.prop + (r.variants > 1 ? hash32(hsh + 5) % r.variants : 0)); in.cls = r.cls; in.x = (f32)(x - ox); in.z = (f32)(z - oz); in.y = h - 0.05f;
             in.yaw = (h2 & 255) * (2 * PI / 256); in.scale = mlerp(r.scaleMin, r.scaleMax, ((h2 >> 8) & 1023) / 1023.0f); in.seed = h2;
             o.inst.push_back(in);
         }

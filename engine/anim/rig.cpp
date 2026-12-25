@@ -153,15 +153,23 @@ void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out) {
         int main = 1 - off;
         Vec3 along = wdir[main];
         if (rp[RP_OFFHAND] < 0) along = rot(handQ[main], rot(sk.restRot[main ? B_PROP_R : B_PROP_L], Vec3(0, 0, 1)));   // 拉弓：往身體這邊拉
-        grip[off] = grip[main] + along * (rp[RP_OFF_DIST] * H);
-        int pb = off ? B_PROP_R : B_PROP_L;
-        Vec3 f = norm(grip[off] - shoulder[off]);
-        Vec3 Y = mode[main] == 2 ? rot(handQ[main], rot(sk.restRot[main ? B_PROP_R : B_PROP_L], Vec3(0, 1, 0))) : wdir[main];
-        if (rp[RP_OFFHAND] < 0) { Y = rot(chestQ, Vec3(0, 1, 0)); }          // 拉弓：手只是捏著弦
-        Vec3 z = -(f - Y * dot(f, Y));
-        if (len2(z) < 0.02f) { Vec3 up = rot(chestQ, Vec3(0, 0, 1)); z = up - Y * dot(up, Y); }
-        Vec3 Z = norm(z), X = cross(Y, Z);
-        handQ[off] = norm(qbasis(X, Y, Z) * conj(sk.restRot[pb]));
+        int pb = off ? B_PROP_R : B_PROP_L, oh = off ? B_HAND_R : B_HAND_L;
+        auto place = [&](f32 dist) {
+            grip[off] = grip[main] + along * dist;
+            Vec3 f = norm(grip[off] - shoulder[off]);
+            Vec3 Y = mode[main] == 2 ? rot(handQ[main], rot(sk.restRot[main ? B_PROP_R : B_PROP_L], Vec3(0, 1, 0))) : wdir[main];
+            if (rp[RP_OFFHAND] < 0) { Y = rot(chestQ, Vec3(0, 1, 0)); }          // 拉弓：手只是捏著弦
+            Vec3 z = -(f - Y * dot(f, Y));
+            if (len2(z) < 0.02f) { Vec3 up = rot(chestQ, Vec3(0, 0, 1)); z = up - Y * dot(up, Y); }
+            Vec3 Z = norm(z), X = cross(Y, Z);
+            handQ[off] = norm(qbasis(X, Y, Z) * conj(sk.restRot[pb]));
+        };
+        f32 nominal = rp[RP_OFF_DIST] * H;
+        place(nominal);
+        if (rp[RP_OFFHAND] > 0) {                   // 長柄：搆不到就滑把
+            f32 sl = offhandSlide(grip[main] - rot(handQ[off], sk.grip[off] - R[oh]) - shoulder[off], along, nominal, armLen * 0.97f, sk.scale);
+            if (sl != nominal) place(sl);
+        }
         gripSet[off] = handSet[off] = true;
     }
     for (int s = 0; s < 2; s++) {

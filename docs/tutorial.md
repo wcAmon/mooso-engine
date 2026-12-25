@@ -53,6 +53,15 @@
     build/mooso character mygame/game.json general /tmp/hero.png
 
 圖上由左到右是正面、斜前、側面、背面、低面數版本。服裝是照順序一層層穿上去的，後面的蓋住前面的。
+`--view face` 看臉的特寫。`detail` 是細緻度（0 群眾～3 特寫用）：同一份規格，瀏覽器裡用省的、算力夠的機器用細的。
+
+敵人不一定是人。同一副骨架可以長成機關人、魔像、木偶、骷髏（`form`），動作、服裝、武器照用：
+
+    "golem": {"detail": 1, "body": {"height": 2.7, "build": 1},
+              "form": {"type": "automaton", "style": "block", "glow": "#ffa63a"},
+              "weapons": [{"type": "greatsword", "length": 2.0}]}
+
+獸人、鬼、精靈用膚色加上 `face` 的 `ears`／`horns`／`tusks`。全部的欄位見 `mooso describe character`。
 
 ## 3. 寫一招新的招式
 
@@ -127,8 +136,31 @@
     build/mooso shot mygame/game.json /tmp/top.png --top 80      # 俯視 80 公尺
     build/mooso shot mygame/game.json /tmp/view.png --at 0,0
 
-地形、分區（草原、沙地、雪地…各有自己的天空與霧）、室內隔間（用字元畫平面圖）、營地、燈都在 `world` 裡，
+地形、分區（草原、沙地、雪地…各有自己的天空與霧）、室內隔間（用字元畫平面圖）、營地、戰場、燈都在 `world` 裡，
 欄位見 `mooso describe world`。世界很大時用 `mooso fly` 量串流有沒有破洞。
+
+場景裡的東西也是算出來的。內建的種類（石頭、樹、木箱、牆…）給參數就有；沒有的就自己組——
+寫一份物件配方（幾個基本形狀，各自套上倒角、噪聲、風化、陣列這些修改器），單獨看好了再擺進世界：
+
+    build/mooso prop mygame/models/gate.json /tmp/gate.png       # 三個角度＋中、遠距離的版本、面數、大小
+
+    "world": {"models": {"gate": "models/gate.json"},
+              "structures": [{"prop": "gate", "at": [0, -38]}]}
+
+寫法見 `mooso describe prop`；`examples/musou/models/` 有八個可以直接改的例子。
+
+## 5b. 把動作鍛造成自然的全身動作（選用）
+
+到這裡為止動作都是程序化的：出手的時間、武器的路線、位移都對，但身體比較僵。
+有顯示卡和 Kimodo 的機器可以多做一步：
+
+    scripts/build-kimodo.sh ~/projects/kimodo/kimodo.cpp         # 只要做一次：建置工作程式
+    build/mooso forge mygame/game.json --list                    # 先看會做哪些、送給模型的描述
+    build/mooso forge mygame/game.json --gpu 1                   # 鍛造；結果寫到 mygame/forge.json
+    build/mooso motion mygame/game.json general light1 /tmp/l1.png   # 之後看到的就是鍛造過的（加 --proc 看原本的）
+
+武器的路線與判定不會變，所以手感不變；改了招式再跑一次只會補做改到的那幾段。沒有 `forge.json` 遊戲照樣能跑。
+詳細的設定與數字怎麼看見 `mooso describe forge`。
 
 ## 6. 匯出與部署
 
@@ -164,11 +196,16 @@
 
 | 想加的東西 | 改哪裡 | 怎麼確認 |
 |---|---|---|
-| 新服裝、髮型、武器 | `engine/gen/body.cpp`（服裝是距離場的一層；武器在 `props.cpp`） | `mooso character` |
+| 新服裝、髮型、五官 | `engine/gen/body.cpp`（服裝是「身體的哪一段往外推一層」） | `mooso character` |
+| 新的人形（`form`） | `engine/gen/humanoid.cpp`（沿骨頭放樣的剛體零件） | `mooso character`、`tests/tests.cpp` 的 `testHumanoid` |
+| 新的武器、內建道具 | `engine/gen/props.cpp`；樹在 `flora.cpp` | `mooso prop` |
+| 物件配方的新形狀、修改器 | `engine/gen/model.cpp`、`poly.cpp` | `mooso prop` |
 | 新的內建動作、武器風格 | `engine/anim/library.cpp`（動作規格是 JSON 字串） | `mooso motion` |
 | 新的姿勢參數、動作寫法 | `engine/anim/rig.h`／`motion.cpp` | `mooso motion` |
 | 新的規則（招式效果、飛行物、AI） | `engine/sim/sim.h`／`sim.cpp`，再到 `engine/app/gamedef.cpp` 讀遊戲包欄位 | `tests/tests.cpp` 加測試 |
-| 新的地貌、建築、道具 | `engine/world/recipe.cpp`、`engine/gen/props.cpp` | `mooso shot` |
+| 新的地貌、建築種類 | `engine/world/recipe.cpp` | `mooso shot` |
+| 鍛造的約束、後處理 | `engine/anim/kimodo.cpp`（改了算法要把 `cli/forge.cpp` 的 `FORGE_VERSION` 加一） | `mooso forge` 的評分、`mooso motion` |
+| 光影、後製 | `engine/gfx/render.cpp`、`shaders.cpp`（著色器字串裡的註解只能用英文） | `mooso shot`、`tools/webtest.py` |
 | 新的特效、飛行物外觀 | `engine/app/game.cpp`（`handleEvents`、`drawEntities`） | `mooso run --script` 截圖 |
 | HUD、按鍵、觸控 | `platform/web/mooso.js` | `tools/webtest.py` |
 
@@ -182,7 +219,8 @@
 
 ## 完整的例子
 
-- `examples/action`：三波敵人的原野戰，內建動作加少量數值。
-- `examples/shooter`：室內射擊，手電筒、聚光燈、門。
+- `examples/action`：三波敵人的原野戰，內建動作加少量數值；敵人裡有骷髏兵和石魔像（`form`）。
+- `examples/shooter`：室內射擊，手電筒、聚光燈、門；地板是濕的（`wet`），會映出燈和敵人。
 - `examples/musou`：五位可以換的武將，每人十六招自己寫的動作，用到抓摔、閃到背後、範圍爆發、
   各種飛行物路徑。`game.json` 是 `build.py` 產生的——招式多的時候用腳本產生遊戲包比手寫好維護。
+  `forge.json` 是鍛造好的 215 段全身動作；`models/` 是自己組的場景物件（寨門、水井、攤位…）；戰場用 `arena` 圍起來。

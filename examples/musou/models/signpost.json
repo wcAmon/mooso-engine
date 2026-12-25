@@ -1,0 +1,106 @@
+{
+  "type": "model",
+  "color": "#7b5d3c",
+  "material": "wood",
+  "rough": 0.85,
+  "box": [[-0.12, 0, -0.12], [0.12, 2.3, 0.12]],
+  "parts": [
+    {
+      "shape": "box",
+      "size": [0.13, 2.4, 0.13],
+      "segments": [1, 8, 1],
+      "mods": [
+        {
+          "taper": 0.8
+        },
+        {
+          "twist": 14
+        },
+        {
+          "bend": 7,
+          "toward": "x"
+        },
+        {
+          "bevel": 0.012
+        },
+        {
+          "weather": 0.6,
+          "scale": 5
+        }
+      ]
+    },
+    {
+      "shape": "extrude",
+      "outline": [[-0.55, 0], [0.35, 0], [0.6, 0.14], [0.35, 0.28], [-0.55, 0.28]],
+      "depth": 0.04,
+      "at": [0.05, 1.75, 0.085],
+      "mods": [
+        {
+          "bevel": 0.008
+        },
+        {
+          "noise": 0.004,
+          "scale": 12
+        },
+        {
+          "weather": 0.6,
+          "scale": 7
+        }
+      ]
+    },
+    {
+      "shape": "extrude",
+      "outline": [[0.5, 0], [-0.3, 0], [-0.55, 0.13], [-0.3, 0.26], [0.5, 0.26]],
+      "depth": 0.04,
+      "at": [-0.02, 1.38, 0.085],
+      "rot": [0, 0, -4],
+      "color": "#6a4e33",
+      "mods": [
+        {
+          "bevel": 0.008
+        },
+        {
+          "weather": 0.6,
+          "scale": 7
+        }
+      ]
+    },
+    {
+      "shape": "sphere",
+      "radius": 0.012,
+      "segments": 1,
+      "at": [0.3, 1.89, 0.11],
+      "color": "#3a3a3e",
+      "material": "metal",
+      "rough": 0.5,
+      "metal": 1,
+      "mods": [
+        {
+          "array": 2,
+          "offset": [-0.7, 0, 0]
+        },
+        {
+          "array": 2,
+          "offset": [0.02, -0.37, 0]
+        }
+      ]
+    },
+    {
+      "shape": "blob",
+      "items": [
+        {
+          "ball": [0, 0.05, 0, 0.22, 0.09, 0.22]
+        }
+      ],
+      "noise": {
+        "amount": 0.03,
+        "scale": 8
+      },
+      "floor": true,
+      "color": "#56603a",
+      "top": "#6f7f45",
+      "material": "grass",
+      "rough": 1.0
+    }
+  ]
+}

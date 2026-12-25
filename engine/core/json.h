@@ -59,6 +59,23 @@ struct Json {
     static const std::string& empty() { static std::string e; return e; }
 };
 
+// 檢查用：開著的時候，記下所有被讀過的鍵。生成器跑完之後，規格裡沒被讀過的鍵就是「寫了卻沒有用」的（多半是拼錯）。
+// 用法：JsonTrace t; …跑生成器…; t.used("height")。同一時間只有最裡面那一個在記
+struct JsonTrace {
+    std::vector<std::string> keys;       // 排序好、不重複（used() 第一次被叫時整理）
+    JsonTrace();
+    ~JsonTrace();
+    bool used(const std::string& key);
+    void note(const char* key);
+private:
+    JsonTrace* prev = nullptr;
+    bool sorted = false;
+};
+
+// 內容的雜湊（FNV-1a 64 位元）。數字取到小數第四位，所以寫出去再讀回來、或換一個平台，算出來的值都一樣。
+u64 jsonHash(const Json& j, u64 h = 1469598103934665603ULL);
+std::string hex64(u64 v);
+
 bool readFile(const std::string& path, std::string& out);
 bool writeFile(const std::string& path, const void* data, size_t n);
 inline bool writeFile(const std::string& path, const std::string& s) { return writeFile(path, s.data(), s.size()); }

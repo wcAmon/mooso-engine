@@ -4,10 +4,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+
 namespace mo {
+
+static thread_local JsonTrace* g_trace = nullptr;
+JsonTrace::JsonTrace() { prev = g_trace; g_trace = this; }
+JsonTrace::~JsonTrace() { g_trace = prev; }
+void JsonTrace::note(const char* key) { if (keys.empty() || keys.back() != key) { keys.push_back(key); sorted = false; } }
+bool JsonTrace::used(const std::string& key) {
+    if (!sorted) { std::sort(keys.begin(), keys.end()); keys.erase(std::unique(keys.begin(), keys.end()), keys.end()); sorted = true; }
+    return std::binary_search(keys.begin(), keys.end(), key);
+}
 
 const Json& Json::operator[](const char* key) const {
     static Json nul;
+    if (g_trace) g_trace->note(key);
     if (type != Obj) return nul;
     for (size_t i = 0; i < k.size(); i++) if (k[i] == key) return a[i];
     return nul;
@@ -171,6 +183,30 @@ Json Json::parse(const std::string& text, std::string* err) {
     return j;
 }
 std::string Json::dump(int indent) const { std::string o; dumpTo(*this, o, indent, 0); return o; }
+
+static inline void fnv64(u64& h, const void* p, size_t n) {
+    const u8* b = (const u8*)p;
+    for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ULL; }
+}
+u64 jsonHash(const Json& j, u64 h) {
+    u8 t = (u8)j.type;
+    fnv64(h, &t, 1);
+    switch (j.type) {
+        case Json::Bool: { u8 v = j.b ? 1 : 0; fnv64(h, &v, 1); break; }
+        case Json::Num: { i64 q = (i64)(j.n * 10000.0 + (j.n < 0 ? -0.5 : 0.5)); u8 le[8]; for (int i = 0; i < 8; i++) le[i] = (u8)((u64)q >> (i * 8)); fnv64(h, le, 8); break; }
+        case Json::Str: fnv64(h, j.s.data(), j.s.size()); break;
+        case Json::Arr: for (auto& e : j.a) h = jsonHash(e, h); break;
+        case Json::Obj: for (size_t i = 0; i < j.a.size(); i++) { fnv64(h, j.k[i].data(), j.k[i].size()); h = jsonHash(j.a[i], h); } break;
+        default: break;
+    }
+    return h;
+}
+std::string hex64(u64 v) {
+    static const char* D = "0123456789abcdef";
+    std::string s(16, '0');
+    for (int i = 0; i < 16; i++) s[15 - i] = D[(v >> (i * 4)) & 15];
+    return s;
+}
 
 bool readFile(const std::string& path, std::string& out) {
     FILE* f = fopen(path.c_str(), "rb");

@@ -6,6 +6,7 @@
 //   3. 整個控制網格做 Catmull-Clark 細分（盔甲的邊用摺邊保持銳利），再烘焙環境遮蔽。細分幾次就是幾級細緻度，
 //      同一份規格可以在瀏覽器裡用省的設定即時生成，也可以在算力夠的機器上用最高的設定。
 #include "body.h"
+#include "humanoid.h"
 
 #include <string.h>
 
@@ -134,6 +135,10 @@ struct Build {
     PSkin skirtSkin(Vec3 p) const;
     void fist(int side);
     void assemble();
+    // 人形（機關人、骷髏…）：皮膚整個不畫，身體換成 humanoid.cpp 長出來的零件
+    bool bare = false, bareFist = false;
+    PMat fistMat;
+    void measure(BodyMeasure& bm) const;
 };
 
 void Build::makeBase() {
@@ -539,6 +544,7 @@ void Build::fist(int side) {
     f32 pad = handPad[side];
     auto T = [&](f32 x, f32 y, f32 z) { return o + fw * ((x - 0.085f) * k) + pm * (-(y + 0.028f) * k) + th * ((z - 0.004f) * k); };
     PMat m = skinMat;
+    if (bare) m = fistMat;
     if (handMat[side] >= 0) { m = gs[handMat[side]].mat; m.twoSided = false; }
     if (detail == 0) m.hard = 62;
     PSkin sh, sw;
@@ -573,6 +579,18 @@ void Build::fist(int side) {
     rs.push_back({T(0.030f, -0.012f, 0.030f), T(0.030f, -0.012f, 0.056f + e), T(0.030f, -0.040f, 0.054f + e), T(0.030f, -0.040f, 0.030f)});
     rs.push_back({T(0.082f, -0.050f, 0.036f), T(0.082f, -0.050f, 0.060f + e), T(0.082f, -0.080f - e, 0.056f + e), T(0.082f, -0.080f - e, 0.034f)});
     piece(rs, false);
+}
+
+void Build::measure(BodyMeasure& bm) const {
+    bm.sk = &sk; bm.sh = sh; bm.u = u; bm.hu = hu; bm.detail = detail;
+    bm.handK = sk.warp.M[B_HAND_L][0] * sk.warp.scale;
+    bm.headC = headC; bm.palm[0] = palm[0]; bm.palm[1] = palm[1];
+    bm.yS[0] = topY; bm.yS[1] = yHead; bm.yS[2] = yChestTop; bm.yS[3] = yChestBot; bm.yS[4] = yPelvisTop; bm.yS[5] = yCrotch;
+    size_t n = orig.size();
+    bm.p = orig;
+    bm.chain.assign(chain.begin(), chain.begin() + n);
+    bm.co.resize(n);
+    for (size_t i = 0; i < n; i++) bm.co[i] = co[chain[i]][i];
 }
 
 u8 matKind(const Json& j, u8 d) { if (!j.has("material")) return d; int k = kindByName(j["material"].str().c_str()); return k < 0 ? d : (u8)k; }
@@ -707,15 +725,16 @@ void addHair(Build& B, const Json& j) {
         }
     }
     if (j.boolean("bangs", style == "bob" || style == "long")) {
-        for (int i = -2; i <= 2; i++) {
-            f32 x = i * 0.105f;
-            auto at = [&](f32 y, f32 lift) {
-                Vec3 o(x * hu, B.chinY + y * hu, B.headC.z - 0.8f * hu);
-                f32 t = B.baseRay.hit(o, Vec3(0, 0, 1), 0, hu);
-                return Vec3(o.x, o.y, o.z + t - lift * hu);
-            };
-            polyTube(X, {at(0.80f, 0.03f), at(0.70f, 0.055f), at(0.60f - 0.012f * (i * i), 0.04f)}, 3, [hu](f32 t) { return hu * 0.062f * (1 - 0.55f * t); }, 0.32f, wx, 6, hsk, m);
-        }
+        // 一整片瀏海：一條橫跨額頭、貼著頭的表面走的扁平髮片（上下寬、前後薄），中間長一點、往兩邊收。
+        // 不做成一束一束：分開的髮束在和膚色對比大的時候像貼在額頭上的一排線
+        auto at = [&](f32 x, f32 y, f32 lift) {
+            Vec3 o(x * hu, B.chinY + y * hu, B.headC.z - 0.8f * hu);
+            f32 t = B.baseRay.hit(o, Vec3(0, 0, 1), 0, hu);
+            return Vec3(o.x, o.y, o.z + t - lift * hu);
+        };
+        std::vector<Vec3> path;
+        for (int i = -4; i <= 4; i++) { f32 x = i * 0.075f; path.push_back(at(x, 0.725f - 0.05f * (x * x) / 0.09f, 0.05f)); }
+        polyTube(X, path, 10, [hu](f32 t) { return hu * (0.085f + 0.035f * msin(t * PI)); }, 0.24f, Vec3(0, 1, 0), 6, hsk, m);
     }
 }
 
@@ -786,6 +805,40 @@ void addFace(Build& B, const Json& j, const RayScene& rs, bool simple) {
         if (t >= hu) continue;
         m.col(B.skin).mat(K_SKIN, 0.6f);
         m.push().move(o.x - sx * (t + 0.004f * hu), o.y, o.z).ry(sx * -0.25f).ball(0.028f * hu, 0.085f * hu, 0.052f * hu, 7, 5).pop();
+        // 尖耳（精靈、哥布林）：從耳朵往上往後伸出去的一片
+        std::string ears = j.str("ears", "");
+        if (ears == "pointed" || ears == "long") {
+            f32 L = (ears == "long" ? 0.42f : 0.24f) * hu;
+            Vec3 e0(o.x - sx * (t + 0.006f * hu), o.y, o.z), e1 = e0 + Vec3(sx * 0.42f, ears == "long" ? 0.35f : 0.75f, 0.52f) * L;
+            MeshTubeOpt to; to.seg = 6; to.div = 3; to.squash = 0.35f; to.up = Vec3(sx * 1.0f, 0, 0.3f);
+            m.tube({e0 + Vec3(0, -0.03f * hu, 0), (e0 + e1) * 0.5f + Vec3(0, 0.02f * hu, 0), e1}, [hu](f32 q) { return hu * (0.05f * (1 - q) + 0.004f); }, to);
+        }
+    }
+    // 角：從頭頂兩側往上、往後彎（惡魔、鬼、牛頭）。horns 是長度（頭高的倍數）
+    if (j.has("horns") && j["horns"].f(0.5f) > 0) {
+        f32 L = mclamp(j["horns"].isNum() ? j["horns"].f() : 0.5f, 0.1f, 2.5f) * hu, curve = mclamp(j.f("hornCurve", 0.5f), -1.0f, 1.5f), hw = mclamp(j.f("hornWidth", 1), 0.4f, 2.5f);
+        Rgb8 hc = j.color("hornColor", hexrgb(0x4a4038));
+        for (int sx = -1; sx <= 1; sx += 2) {
+            Vec3 o(sx * 0.2f * hu, B.chinY + 1.4f * hu, B.headC.z - 0.1f * hu);
+            f32 t = rs.hit(o, Vec3(0, -1, 0), 0, hu);
+            if (t >= hu) continue;
+            Vec3 b0 = o - Vec3(0, t + 0.03f * hu, 0), d0 = norm(Vec3(sx * 0.75f, 0.66f, 0)), d1 = norm(Vec3(sx * 0.2f, 0.8f, 0.6f * curve));
+            m.col(hc).mat(K_GLOSS, 0.45f);
+            MeshTubeOpt to; to.seg = simple ? 5 : 7; to.div = simple ? 3 : 6;
+            m.tube({b0, b0 + d0 * (L * 0.38f), b0 + d0 * (L * 0.55f) + d1 * (L * 0.3f), b0 + d0 * (L * 0.55f) + d1 * (L * 0.62f)}, [hu, hw](f32 q) { return hu * hw * (0.062f * (1 - q) * (1 - q * 0.3f) + 0.005f); }, to);
+        }
+    }
+    // 獠牙：從下排嘴角往上（獸人）。tusks 是長度
+    if (j.has("tusks") && j["tusks"].f(0.5f) > 0 && !B.mouthHidden) {
+        f32 L = mclamp(j["tusks"].isNum() ? j["tusks"].f() : 0.5f, 0.1f, 2.0f) * 0.2f * hu;
+        for (int sx = -1; sx <= 1; sx += 2) {
+            f32 z;
+            if (!front(sx * 0.075f, 0.2f, z)) continue;
+            Vec3 b0(sx * 0.075f * hu, B.chinY + 0.195f * hu, z + 0.004f * hu);
+            m.col(j.color("tuskColor", hexrgb(0xe9e2cf))).mat(K_GLOSS, 0.4f);
+            MeshTubeOpt to; to.seg = 5; to.div = 2;
+            m.tube({b0, b0 + Vec3(sx * 0.1f, 0.55f, -0.22f) * L, b0 + Vec3(sx * 0.2f, 1.0f, -0.12f) * L}, [hu](f32 q) { return hu * (0.02f * (1 - q) + 0.003f); }, to);
+        }
     }
     std::string beard = j.str("beard", "");
     if (!beard.empty() && beard != "none" && !B.mouthHidden) {
@@ -1181,15 +1234,14 @@ void Build::assemble() {
         i32 h = 1 << 30;
         for (int k = 0; k < q.n; k++) h = mmin(h, topInner[q.v[k]]);
         hide[f] = h;
-        if (h >= 0 || handFace[f]) P.f[f].hidden = true;
+        if (h >= 0 || handFace[f] || bare) P.f[f].hidden = true;
     }
     for (size_t gi = 0; gi < gs.size(); gi++) {
         const Garment& g = gs[gi];
         for (u32 k = g.f0; k < g.f1; k++) if (hide[P.f[k].root] > (i32)gi) P.f[k].hidden = true;
     }
     for (auto& r : rims) if (mmin(topInner[r.a], topInner[r.b]) > r.g) P.f[r.pf].hidden = true;
-    fist(0);
-    fist(1);
+    for (int sd = 0; sd < 2; sd++) if (!bare || bareFist || handMat[sd] >= 0) fist(sd);
     P.append(X);
     if (!lateX.empty()) {
         X = PolyMesh();
@@ -1232,7 +1284,23 @@ bool buildCharacter(const Json& spec, Character& out, std::string* err) {
     B.skinMat = makeMat(K_SKIN, B.skin);
     B.skinMat.rough = 150;
     B.jaw = msat(spec["face"].f("jaw", mlerp(0.5f, 0.22f, B.sh.female)));
+    // 人形：form 可以只寫種類（"skeleton"），也可以寫成物件（{"type": "automaton", "style": "block", …}）
+    Json form = spec["form"];
+    if (form.isStr()) { Json o = Json::obj(); o.set("type", form); form = o; }
+    std::string formType = form.isObj() ? form.str("type", "human") : "human";
+    if (formType != "human" && formType != "automaton" && formType != "skeleton") {
+        if (err) *err = "人物的 form「" + formType + "」不認得。可以用的：" + formNames();
+        return false;
+    }
+    B.bare = formType != "human";
     B.makeBase();
+    BodyMeasure bm;
+    if (B.bare) {
+        B.measure(bm);
+        B.bareFist = formUsesFist(form);
+        B.fistMat = formFistMat(form);
+        if (B.detail == 0) B.fistMat.hard = 62;
+    }
     const Json& outfit = spec["outfit"];
     for (size_t i = 0; i < outfit.size(); i++) if (!addPiece(B, outfit[i], err)) return false;
     // 沒有指定下身或上身的衣服時，自動補上貼身的基本布料（放在最裡面）
@@ -1241,19 +1309,20 @@ bool buildCharacter(const Json& spec, Character& out, std::string* err) {
         if (g.reg.has(0) && g.reg.lo[0] <= 4.3f && (g.reg.hi[0] >= 4.9f || g.skirt > 0)) hasPelvis = true;
         if (g.reg.has(0) && g.reg.lo[0] <= 2.4f && g.reg.hi[0] >= 2.9f) hasChest = true;
     }
-    if (!hasChest && spec.boolean("underwear", true)) {
+    if (!hasChest && !B.bare && spec.boolean("underwear", true)) {
         Garment G; G.type = "base"; G.mat = makeMat(K_CLOTH, hexrgb(0x3a3f4a)); G.trim = G.mat; G.thick = 0.004f * B.u;
         if (B.detail == 0) G.mat.hard = G.trim.hard = 62;
         G.reg.trunk(2.25f, 3.0f);
         B.gs.insert(B.gs.begin(), std::move(G));
     }
-    if (!hasPelvis && spec.boolean("underwear", true)) {
+    if (!hasPelvis && !B.bare && spec.boolean("underwear", true)) {
         Garment G; G.type = "base"; G.mat = makeMat(K_CLOTH, hexrgb(0x3a3f4a)); G.trim = G.mat; G.thick = 0.004f * B.u;
         if (B.detail == 0) G.mat.hard = G.trim.hard = 62;
         G.reg.trunk(4.0f, ALL_HI).legs(ALL_LO, 0.42f);
         B.gs.insert(B.gs.begin(), std::move(G));
     }
     Json noHair = Json::obj();
+    if (B.bare) noHair.set("style", Json("none"));      // 人形預設沒有頭髮（要的話照樣寫 hair）
     addHair(B, spec.has("hair") ? spec["hair"] : noHair);
     for (auto& g : B.gs) B.cutsFor(g);
     B.assemble();
@@ -1302,6 +1371,15 @@ bool buildCharacter(const Json& spec, Character& out, std::string* err) {
         if (L > 1) P1.toMesh(out.lod); else out.lod = out.mesh;
         P0.toMesh(out.far);
     }
+    // 人形的零件：三個距離各做一份（細的那份給近的，越遠斷面的邊數越少、小零件省掉）
+    if (B.bare) {
+        Mesh f0, f1, f2;
+        if (L == 0) {
+            if (!buildForm(form, bm, 1, f0, err) || !buildForm(form, bm, 2, f2, err)) return false;
+            f1 = f0;
+        } else if (!buildForm(form, bm, 0, f0, err) || !buildForm(form, bm, 1, f1, err) || !buildForm(form, bm, 2, f2, err)) return false;
+        out.mesh.append(f0); out.lod.append(f1); out.far.append(f2);
+    }
     // 武器
     out.weapon.clear(); out.offWeapon.clear();
     out.weaponInfo = PropInfo();
@@ -1327,7 +1405,7 @@ bool buildCharacter(const Json& spec, Character& out, std::string* err) {
     {
         RayScene rs;
         rs.build(out.mesh);
-        if (spec.boolean("features", true)) addFace(B, spec["face"], rs, B.detail == 0);
+        if (!B.bare && spec.boolean("features", true)) addFace(B, spec["face"], rs, B.detail == 0);
         for (auto& fn : B.late) fn(rs);
     }
     out.mesh.append(B.add.out);

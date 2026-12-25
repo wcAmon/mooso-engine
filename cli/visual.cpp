@@ -97,6 +97,7 @@ int cmdCharacter(const Args& a) {
     }
     if (!gpuUp(a)) return 1;
     Gfx g; if (!g.init(a.geti("tier", 3))) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
+    if (a.has("no-ssr")) { Quality qq = g.q; qq.ssr = false; g.setQuality(qq); }
     int W = 2000, H = 1000; parseSize(a, W, H);
     Target tg; tg.make(W, H);
     MeshId id = g.addMesh(ch.mesh), idLod = g.addMesh(ch.lod), ground = studioFloor(g);
@@ -129,10 +130,106 @@ int cmdCharacter(const Args& a) {
     return glGetError() ? 1 : 0;
 }
 
+// ---------------------------------------------------------------- prop
+int cmdProp(const Args& a) {
+    if (a.pos.size() < 2) {
+        printf("用法：mooso prop <規格.json | '{\"type\":\"rock\"}' | game.json> <out.png> [--index N] [--size 2000x900] [--tier 0-3] [--obj out.obj [--lod mid|far]]\n"
+               "  把一個道具（武器或場景物件）畫成三個角度，右邊兩個是中距離、遠距離用的低面數版本；並印出三角形數、大小、生成時間。\n"
+               "  第一個參數可以是一份道具規格的檔案、直接寫在命令列上的 JSON，或遊戲包（用 --index 選世界裡的第幾種道具；不給就列出全部）。\n"
+               "  可用的種類：%s\n", propTypes());
+        return 1;
+    }
+    Json spec; std::string err;
+    const std::string& src = a.pos[0];
+    if (!src.empty() && src[0] == '{') spec = Json::parse(src, &err);
+    else {
+        std::string text;
+        if (!readFile(src, text)) { printf("錯誤：讀不到 %s\n", src.c_str()); return 1; }
+        spec = Json::parse(text, &err);
+        if (err.empty() && spec.has("world")) {
+            Json pack;
+            if (!loadPack(src, pack, &err)) { printf("錯誤：%s\n", err.c_str()); return 1; }
+            WorldRecipe rc;
+            if (!rc.load(pack["world"], &err)) { printf("錯誤（world）：%s\n", err.c_str()); return 1; }
+            if (!a.has("index")) {
+                printf("這個世界有 %zu 種道具（用 --index N 選一種來畫）：\n", rc.props.size());
+                for (size_t i = 0; i < rc.props.size(); i++) {
+                    std::string d = rc.props[i].dump();
+                    if (d.size() > 150) { size_t cut = 140; while (cut > 0 && ((unsigned char)d[cut] & 0xC0) == 0x80) cut--; d = d.substr(0, cut) + " …（共 " + std::to_string(d.size()) + " 位元組）"; }
+                    printf("  %2zu  %s\n", i, d.c_str());
+                }
+                return 0;
+            }
+            int i = a.geti("index", 0);
+            if (i < 0 || i >= (int)rc.props.size()) { printf("錯誤：--index 要在 0～%zu 之間\n", rc.props.size() - 1); return 1; }
+            spec = rc.props[(size_t)i];
+        }
+    }
+    if (!err.empty() || !spec.isObj()) { printf("錯誤：道具規格不是合法的 JSON 物件%s%s\n", err.empty() ? "" : "：", err.c_str()); return 1; }
+    Mesh mesh, lod, far; PropInfo info;
+    double t0 = nowMs();
+    if (!buildProp(spec, mesh, &info, &err)) { printf("錯誤（道具）：%s\n", err.c_str()); return 1; }
+    double buildMs = nowMs() - t0;
+    propLod(spec, mesh, lod, &far);
+    {   // 寫了卻沒被用到的欄位（多半是拼錯）
+        std::vector<std::string> pw;
+        lintProp(spec, pw);
+        for (auto& w : pw) printf("注意：%s\n", w.c_str());
+    }
+    if (a.has("obj")) {
+        std::string path = a.get("obj", "");
+        FILE* f = fopen(path.c_str(), "wb");
+        if (!f) { printf("錯誤：寫不進 %s\n", path.c_str()); return 1; }
+        const Mesh& m = a.get("lod", "") == "far" ? far : a.has("lod") ? lod : mesh;
+        for (auto& v : m.v) fprintf(f, "v %.5f %.5f %.5f %.3f %.3f %.3f\n", v.p.x, v.p.y, v.p.z, v.c.r / 255.0f, v.c.g / 255.0f, v.c.b / 255.0f);
+        for (size_t i = 0; i + 2 < m.idx.size(); i += 3) fprintf(f, "f %u %u %u\n", m.idx[i] + 1, m.idx[i + 1] + 1, m.idx[i + 2] + 1);
+        fclose(f);
+        printf("網格：%s（%zu 個頂點、%zu 個三角形）\n", path.c_str(), m.v.size(), m.tris());
+    }
+    if (!gpuUp(a)) return 1;
+    Gfx g; if (!g.init(a.geti("tier", 3))) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
+    if (a.has("no-ssr")) { Quality qq = g.q; qq.ssr = false; g.setQuality(qq); }
+    int W = 2000, H = 900; parseSize(a, W, H);
+    Target tg; tg.make(W, H);
+    MeshId id = g.addMesh(mesh), idLod = g.addMesh(lod), idFar = g.addMesh(far);
+    Aabb b = mesh.bounds();
+    Vec3 c = b.center(), hf = b.half();
+    bool weapon = isWeapon(spec.str("type", ""));
+    f32 lift = weapon ? -b.lo.y + 0.02f : 0;                       // 武器的握點在原點：整個抬到地面上
+    f32 rad = mmax(msqrt(hf.x * hf.x + hf.z * hf.z), 0.05f), hh = mmax(hf.y * 2, 0.05f);
+    f32 gap = rad * 2.25f;
+    f32 aspect = (f32)W / H, tf = mtan(12 * DEG);
+    f32 dist = mmax((gap * 2.5f + rad * 1.1f) / (tf * aspect), (hh * 0.62f + rad * 0.3f) / tf) * 1.06f;
+    MeshId ground = studioFloor(g);
+    Camera cam; cam.fovY = 24 * DEG; cam.znear = mmax(dist * 0.02f, 0.02f); cam.zfar = dist * 6 + 100;
+    Vec3 look(0, c.y + lift, 0);
+    cam.pos = {0, look.y + dist * 0.2f, -dist};
+    cam.rot = qlook(norm(look - cam.pos));
+    Env env = studioEnv();
+    for (int f = 0, nf = mclamp(a.geti("frames", 3), 1, 600); f < nf; f++) {
+        g.begin(cam, env, W, H, 0);
+        Inst in; g.draw(ground, in);
+        const f32 angs[5] = {0.5f, 2.2f, 3.9f, 0.5f, 0.5f};
+        for (int i = 0; i < 5; i++) {
+            Inst x; x.xf = m34(mtranslate({(2.0f - i) * gap, lift, 0}) * mry(angs[i]) * mtranslate({-c.x, 0, -c.z}));
+            g.draw(i == 4 ? idFar : i == 3 ? idLod : id, x);
+        }
+        g.end(tg.fbo);
+    }
+    glFinish();
+    if (!tg.save(a.pos[1])) { printf("錯誤：寫不進 %s\n", a.pos[1].c_str()); return 1; }
+    printf("道具「%s」：%zu 個三角形（中距離 %zu、遠距離 %zu），%zu 個頂點，大小 %.2f × %.2f × %.2f m，生成 %.0f ms%s\n", spec.str("type", "").c_str(), mesh.tris(), lod.tris(), far.tris(), mesh.v.size(),
+           hf.x * 2, hf.y * 2, hf.z * 2, buildMs, info.solid ? "" : "，不擋路");
+    if (!weapon) printf("碰撞外框：(%.2f, %.2f, %.2f)～(%.2f, %.2f, %.2f)\n", info.box.lo.x, info.box.lo.y, info.box.lo.z, info.box.hi.x, info.box.hi.y, info.box.hi.z);
+    else printf("握點到尖端 %.2f m%s\n", info.reach, info.twoHanded ? "，雙手" : "");
+    printf("圖：%s（由左到右：三個角度、中距離版本、遠距離版本）\n", a.pos[1].c_str());
+    return glGetError() ? 1 : 0;
+}
+
 // ---------------------------------------------------------------- motion
 int cmdMotion(const Args& a) {
     if (a.pos.size() < 2) {
-        printf("用法：mooso motion <game.json> <原型名字> [<動作名字> <out.png>] [--frames 8] [--yaw 30] [--spacing 1.0] [--size 2400x700]\n"
+        printf("用法：mooso motion <game.json> <原型名字> [<動作名字> <out.png>] [--frames 8] [--yaw 30] [--spacing 1.0] [--size 2400x700] [--proc]\n"
                "  只給原型：列出這個原型的動作庫裡有哪些動作（長度、事件）。\n"
                "  給動作與輸出檔：把那一段動作畫成由左到右的連續格。\n");
         return 1;
@@ -142,7 +239,7 @@ int cmdMotion(const Args& a) {
     WorldRecipe recipe;
     if (!pack["world"].has("stream")) recipe.load(pack["world"], &err);
     GameDef def;
-    if (!def.build(pack, &recipe, &err, false)) { printf("錯誤：%s\n", err.c_str()); return 1; }
+    if (!def.build(pack, &recipe, &err, true)) { printf("錯誤：%s\n", err.c_str()); return 1; }
     int ai = -1;
     for (size_t i = 0; i < def.sim.arch.size(); i++) if (def.sim.arch[i].name == a.pos[1]) ai = (int)i;
     if (ai < 0) { printf("錯誤：沒有原型「%s」。有的原型：", a.pos[1].c_str()); for (auto& s : def.sim.arch) printf(" %s", s.name.c_str()); printf("\n"); return 1; }
@@ -151,7 +248,7 @@ int cmdMotion(const Args& a) {
         printf("原型「%s」（動作風格 %s）有 %zu 段動作：\n", a.pos[1].c_str(), def.sim.arch[ai].style.c_str(), ms.clips.size());
         for (auto& c : ms.clips) {
             f32 r[4]; c.rootAt(c.duration, r);
-            printf("  %-14s %.2f 秒%s", c.name.c_str(), c.duration, c.loop ? "　循環" : "");
+            printf("  %-14s %.2f 秒%s%s", c.name.c_str(), c.duration, c.loop ? "　循環" : "", c.forged() ? "　已鍛造" : "");
             if (!c.loop && (mabs(r[0]) > 0.02f || mabs(r[1]) > 0.02f)) printf("　前進 %.2f 個身高", r[0]);
             for (auto& e : c.events) printf("　%s@%.2f", e.name.c_str(), e.t);
             printf("\n");
@@ -165,6 +262,7 @@ int cmdMotion(const Args& a) {
     if (!buildCharacter(pack["characters"][cname.c_str()], ch, &err)) { printf("錯誤（人物 %s）：%s\n", cname.c_str(), err.c_str()); return 1; }
     if (!gpuUp(a)) return 1;
     Gfx g; if (!g.init(a.geti("tier", 2))) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
+    if (a.has("no-ssr")) { Quality qq = g.q; qq.ssr = false; g.setQuality(qq); }
     int W = 2400, H = 700; parseSize(a, W, H);
     Target tg; tg.make(W, H);
     MeshId id = g.addMesh(ch.mesh), ground = studioFloor(g);
@@ -182,7 +280,9 @@ int cmdMotion(const Args& a) {
         for (int i = 0; i < n; i++) {
             f32 t = clip->loop ? clip->duration * i / (f32)n : clip->duration * i / (f32)(n - 1);
             RigPose rp = clip->at(t);
-            Pose pose; rigSolve(ch.sk, rp, pose);
+            Pose pose;
+            if (clip->forged() && !a.has("proc")) { clip->poseAt(ch.sk, t, pose); poseOffhand(ch.sk, rp, pose); }
+            else rigSolve(ch.sk, rp, pose);
             M34 skin[B_COUNT]; poseSkin(ch.sk, pose, skin);
             // 根運動：前 = -Z，右 = +X
             Mat4 root = mtranslate({rp[RP_ROOT_SIDE] * hh, rp[RP_ROOT_UP] * hh, -rp[RP_ROOT_FWD] * hh}) * mry(-rp[RP_ROOT_YAW] * DEG);
@@ -194,7 +294,8 @@ int cmdMotion(const Args& a) {
     }
     glFinish();
     if (!tg.save(a.pos[3])) { printf("錯誤：寫不進 %s\n", a.pos[3].c_str()); return 1; }
-    printf("動作「%s」：%.2f 秒%s，%zu 個事件；畫了 %d 格（由左到右是時間順序）→ %s\n", clip->name.c_str(), clip->duration, clip->loop ? "（循環）" : "", clip->events.size(), n, a.pos[3].c_str());
+    printf("動作「%s」：%.2f 秒%s，%zu 個事件%s；畫了 %d 格（由左到右是時間順序）→ %s\n", clip->name.c_str(), clip->duration, clip->loop ? "（循環）" : "", clip->events.size(),
+           clip->forged() ? (a.has("proc") ? "，畫的是程序化的版本" : "，畫的是鍛造過的版本（--proc 看程序化的）") : "", n, a.pos[3].c_str());
     return glGetError() ? 1 : 0;
 }
 
@@ -219,6 +320,7 @@ int cmdShot(const Args& a) {
     if (!gpuUp(a)) return 1;
     int tier = a.geti("tier", 2);
     Gfx g; if (!g.init(tier)) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
+    if (a.has("no-ssr")) { Quality qq = g.q; qq.ssr = false; g.setQuality(qq); }
     World w; w.init(&g);
     if (!w.setRecipe(pack["world"], &err)) { printf("錯誤（world）：%s\n", err.c_str()); return 1; }
     g.tracer = &w;
@@ -284,6 +386,7 @@ int cmdFly(const Args& a) {
     if (!gpuUp(a)) return 1;
     int tier = a.geti("tier", 2), W = 1280, H = 720; parseSize(a, W, H);
     Gfx g; if (!g.init(tier)) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
+    if (a.has("no-ssr")) { Quality qq = g.q; qq.ssr = false; g.setQuality(qq); }
     World w; w.init(&g);
     if (!w.setRecipe(pack["world"], &err)) { printf("錯誤（world）：%s\n", err.c_str()); return 1; }
     g.tracer = &w;
@@ -362,6 +465,8 @@ int cmdRun(const Args& a) {
     if (!gpuUp(a)) return 1;
     int tier = a.geti("tier", 2), W = 1280, H = 720; parseSize(a, W, H);
     Gfx g; if (!g.init(tier)) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
+    if (a.has("no-ssr")) { Quality qq = g.q; qq.ssr = false; g.setQuality(qq); }
+    g.profile = a.has("profile");       // 量每個繪圖階段花多久（階段之間會等顯示卡做完，所以總時間會比平常長一點）
     Game game;
     double t0 = nowMs();
     if (!game.load(&g, packJ.dump(), &err)) { printf("錯誤：%s\n", err.c_str()); return 1; }
@@ -435,6 +540,11 @@ int cmdRun(const Args& a) {
         if (h.objective == 0) snprintf(goal, sizeof goal, "／目標 %d", h.goal); else if (h.objective == 1) snprintf(goal, sizeof goal, "（目標：撐過 %.0f 秒）", h.timeLimit); else if (h.objective == 3) snprintf(goal, sizeof goal, "（沒有終點，看能擊破幾個）"); else snprintf(goal, sizeof goal, "（目標：全部打倒）");
         printf("結果：%s　擊破 %d%s　時間 %.1f 秒　血 %.0f%%　場上還有 %d 個敵人\n", h.state == 1 ? "勝利" : h.state == 2 ? "失敗" : "還在進行", h.kills, goal, h.time, h.hp * 100, h.alive);
         printf("效能：%d 格，平均 %.2f ms（最慢 %.2f ms）；規則 %.3f ms、動畫 %.3f ms；最多 %d 個角色（畫出 %d 個）、%d 個三角形\n", nf, acc / mmax(nf, 1), worst, accSim / mmax(nf, 1), accAnim / mmax(nf, 1), maxEnts, maxDrawn, maxTris);
+        if (g.profile && !g.prof.empty()) {
+            printf("繪圖各階段（每格平均，毫秒）：");
+            for (auto& pe : g.prof) printf(" %s %.2f", pe.name, pe.ms / mmax(nf, 1));
+            printf("\n");
+        }
         printf("環境：%dx%d、畫質 %d、%s；載入 %.0f ms，開始前共 %.0f ms%s\n", W, H, tier, eglRendererName(), loadMs, startMs, glerr ? "　※ 有 OpenGL 錯誤" : "");
         for (auto& s : saved) printf("截圖：%s\n", s.c_str());
     }

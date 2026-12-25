@@ -22,7 +22,7 @@ struct World : GiTracer {
     f64 origin[3] = {0, 0, 0};          // 繪圖原點（世界座標）
     f32 split = 1.5f;                   // 離節點多近（幾倍邊長）就換成四個子節點；越大越細
     f32 propDist[4] = {110, 300, 800, 3000};   // 各級道具畫到多遠
-    f32 lodDist = 38;                   // 道具離多遠換成低面數版本
+    f32 lodDist = 38, farDist = 115;    // 道具離多遠換成低面數版本、再遠換成最省的版本（大的東西照比例晚一點換）
     int maxInFlight = 6, maxNodes = 420;
     struct Stats { int nodes = 0, drawn = 0, pending = 0, built = 0, inst = 0, lights = 0; f32 buildMs = 0; } stats;
 
@@ -41,7 +41,7 @@ struct World : GiTracer {
     bool trace(Vec3 o, Vec3 d, f32 maxT, Vec3 sunDir, Hit& out) override;
 
     // ---- 內部 ----
-    struct PropMesh { MeshId mesh = 0, lod = 0; PropInfo info; bool built = false, ok = false; f32 radius = 1; };
+    struct PropMesh { MeshId mesh = 0, lod = 0, far = 0; PropInfo info; bool built = false, ok = false; f32 radius = 1; };
     struct Node {
         u8 level = 0, state = 0;        // 0 空、1 等資料、2 有資料等建網格、3 好了
         i32 nx = 0, nz = 0;

@@ -3,7 +3,11 @@
 namespace mo {
 
 void Animator::play(const Clip* c, f32 fadeSec, f32 startT, f32 spd) {
-    if (has_ && fadeSec > 0) { from_ = out; fade_ = fadeLen_ = fadeSec; } else fade_ = 0;
+    if (has_ && fadeSec > 0) {
+        from_ = out; fade_ = fadeLen_ = fadeSec;
+        fromBone_ = lastOk_ && (lastBone_ || (c && c->forged()));       // 任何一邊有鍛造過的動作，就在骨頭空間淡入
+        if (fromBone_) fromPose_ = last_;
+    } else { fade_ = 0; fromBone_ = false; }
     clip = c; t = startT; speed = spd;
 }
 
@@ -32,6 +36,8 @@ void Animator::update(f32 dt, f32* root, std::vector<const ClipEvent*>* fired) {
     }
     t = t1;
     RigPose p = clip->at(t);
+    const bool bone = clip->forged() || (fade_ > 0 && fromBone_);     // 這一格要不要在骨頭空間算
+    RigPose raw = p;
     if (fade_ > 0) {
         fade_ = mmax(fade_ - dt, 0.0f);
         f32 u = 1 - fade_ / fadeLen_; u = u * u * (3 - 2 * u);
@@ -41,24 +47,60 @@ void Animator::update(f32 dt, f32* root, std::vector<const ClipEvent*>* fired) {
     }
     // 上半身那一層
     overW = mclamp(overW + (overOn ? dt : -dt) / 0.1f, 0.0f, 1.0f);
+    RigPose o;
+    f32 w = 0;
     if (over && overW > 0) {
         overT += dt * overSpeed;
         if (!over->loop && overT >= over->duration) { overT = over->duration; overOn = false; }
-        RigPose o = over->at(overT);
-        f32 w = overW * overW * (3 - 2 * overW);
-        for (int f = RP_TWIST; f <= RP_LOOK_PITCH; f++) p[f] += (o[f] - p[f]) * w;
-        for (int f = RP_ARML_AZ; f <= RP_OFF_DIST; f++) p[f] += (o[f] - p[f]) * w;
-        if (w > 0.5f) { p[RP_WEAPON] = o[RP_WEAPON]; p[RP_WEAPON2] = o[RP_WEAPON2]; p[RP_OFFHAND] = o[RP_OFFHAND]; }
+        o = over->at(overT);
+        w = overW * overW * (3 - 2 * overW);
         if (fired && overOn) for (auto& e : over->events) if (e.t > overT - dt * overSpeed && e.t <= overT) fired->push_back(&e);
     } else if (!overOn) over = nullptr;
-    if (aimPitch != 0 || aimYaw != 0) {
-        p[RP_W_EL] += aimPitch; p[RP_ARMR_EL] += aimPitch * 0.85f; p[RP_LOOK_PITCH] += aimPitch * 0.7f; p[RP_LEAN] -= aimPitch * 0.22f;
-        p[RP_W2_EL] += aimPitch * (p[RP_WEAPON2] != 0 ? 1.0f : 0.0f); p[RP_ARML_EL] += aimPitch * (p[RP_WEAPON2] != 0 ? 0.85f : 0.0f);
-        p[RP_TWIST] += aimYaw * 0.7f; p[RP_LOOK_YAW] += aimYaw;
-    }
-    p[RP_HIP_ROLL] += turnLean; p[RP_SIDE] += turnLean * 0.6f;
+    auto layer = [&](RigPose& q) {
+        if (w > 0) {
+            for (int f = RP_TWIST; f <= RP_LOOK_PITCH; f++) q[f] += (o[f] - q[f]) * w;
+            for (int f = RP_ARML_AZ; f <= RP_OFF_DIST; f++) q[f] += (o[f] - q[f]) * w;
+            if (w > 0.5f) { q[RP_WEAPON] = o[RP_WEAPON]; q[RP_WEAPON2] = o[RP_WEAPON2]; q[RP_OFFHAND] = o[RP_OFFHAND]; }
+        }
+        if (aimPitch != 0 || aimYaw != 0) {
+            q[RP_W_EL] += aimPitch; q[RP_ARMR_EL] += aimPitch * 0.85f; q[RP_LOOK_PITCH] += aimPitch * 0.7f; q[RP_LEAN] -= aimPitch * 0.22f;
+            q[RP_W2_EL] += aimPitch * (q[RP_WEAPON2] != 0 ? 1.0f : 0.0f); q[RP_ARML_EL] += aimPitch * (q[RP_WEAPON2] != 0 ? 0.85f : 0.0f);
+            q[RP_TWIST] += aimYaw * 0.7f; q[RP_LOOK_YAW] += aimYaw;
+        }
+        q[RP_HIP_ROLL] += turnLean; q[RP_SIDE] += turnLean * 0.6f;
+    };
+    layer(p);
     out = p;
+    if (bone) { layer(raw); cur_ = raw; }
+    upper_ = mmax(w, (aimPitch != 0 || aimYaw != 0) ? 1.0f : 0.0f);
     has_ = true;
+}
+
+void Animator::solve(const Skeleton& sk, Pose& pose) {
+    const bool fading = fade_ > 0 && fadeLen_ > 0;
+    const bool bone = clip && (clip->forged() || (fading && fromBone_));
+    if (!bone) {                                   // 純程序化：和以前完全一樣
+        rigSolve(sk, out, pose);
+        last_ = pose; lastOk_ = true; lastBone_ = false;
+        return;
+    }
+    Pose cur;
+    if (clip->forged()) {
+        clip->poseAt(sk, t, cur);
+        if (upper_ > 0) {                          // 上半身疊層、瞄準：腰以上用程序化的
+            Pose pr;
+            rigSolve(sk, cur_, pr);
+            static const u8 UP[] = {B_SPINE, B_SPINE2, B_CHEST, B_NECK, B_HEAD, B_CLAV_L, B_UARM_L, B_FARM_L, B_TWIST_L, B_HAND_L, B_CLAV_R, B_UARM_R, B_FARM_R, B_TWIST_R, B_HAND_R, B_PROP_R, B_PROP_L, B_BACK};
+            for (u8 b : UP) cur.rot[b] = nlerp(cur.rot[b], pr.rot[b], upper_);
+            for (int b = B_AUX0; b < B_COUNT; b++) cur.rot[b] = sk.parent[b] >= 0 ? cur.rot[sk.parent[b]] : cur.rot[B_CHEST];
+        }
+    } else rigSolve(sk, cur_, cur);
+    if (fading && fromBone_) {
+        f32 u = 1 - fade_ / fadeLen_; u = u * u * (3 - 2 * u);
+        poseLerp(fromPose_, cur, u, pose);
+    } else pose = cur;
+    poseOffhand(sk, cur_, pose);                   // 混合過的姿勢，兩隻手不一定還在同一把武器上：重新握好
+    last_ = pose; lastOk_ = true; lastBone_ = true;
 }
 
 }  // namespace mo

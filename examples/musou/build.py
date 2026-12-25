@@ -16,8 +16,30 @@ def stroke_times(strokes, rate=1.0):
 
 CL = {}      # 動作集 → clips
 MV = {}      # 原型 → moves
+# 給 Kimodo 的英文描述（mooso forge 鍛造動作時用）。strokes 寫的招式引擎會自己照揮擊方向寫描述；
+# 用關鍵姿勢（keys）寫的招式引擎看不出在做什麼，要在這裡寫：does 只寫動作（主詞由引擎照武器補上），prompt 是整句。
+ARCH = "A person stands sideways, raises a bow with the left arm fully extended, draws the bowstring back to the cheek with the right hand and shoots an arrow "
+PROMPT = {
+    ("spear", "c1"): dict(prompt="A person reaches out with the left hand, grabs an opponent by the neck, lifts the opponent up and slams them down onto the ground."),
+    ("dagger", "c4"): dict(does="crouches low hugging the body, then jumps up spinning around in the air and flings both arms wide open, and lands in a deep crouch."),
+    ("bow", "n1"): dict(prompt=ARCH + "quickly."),
+    ("bow", "n3"): dict(prompt=ARCH + "twice in quick succession."),
+    ("bow", "n5"): dict(prompt="A person crouches slightly sideways holding a bow horizontally with the left arm extended, draws the string back with the right hand and releases."),
+    ("bow", "n6"): dict(prompt="A person hops backwards while raising a bow, lands in a wide stance, draws the bowstring all the way back to the cheek, holds the aim, and shoots an arrow straight ahead."),
+    ("bow", "c1"): dict(prompt="A person steps forward into a deep wide stance, draws a bow powerfully back to the cheek and shoots a heavy arrow straight ahead."),
+    ("bow", "c3"): dict(prompt=ARCH + "again and again very rapidly while stepping forward."),
+    ("bow", "c3b"): dict(prompt="A person in a low wide stance holds a bow horizontally with the left arm extended, draws the string back and releases, then quickly does it again."),
+    ("bow", "c3c"): dict(prompt="A person stands tall, raises a bow, draws the string back fully and aims downward at the ground a few steps ahead, then shoots."),
+    ("bow", "c4"): dict(prompt="A person aims a bow almost straight up at the sky, draws the string back fully, shoots, and then lowers the bow."),
+    ("bow", "c5"): dict(prompt="A person swings a bow upward, leaps high backwards into the air and shoots arrows with the bow down at the ground while floating in the air, then lands softly in a crouch."),
+    ("bow", "c6"): dict(prompt="A person leaps far backwards and, while in the air, draws a bow and shoots an arrow straight ahead, then lands in a low stance."),
+    ("bow", "c6b"): dict(prompt="A person in a deep wide stance draws a bow all the way back to the cheek with great effort, holds it, and releases."),
+    ("bow", "c6c"): dict(prompt="A person raises a bow, slowly draws the string back fully, holds the aim for a long moment, and releases with a strong recoil."),
+}
+
 def move(hero, name, title, note, strokes=None, keys=None, base=None, recover=0.3, rate=1.0, hits=None, cancel=None, feet=None, dur=None, **extra):
     c = {"name": name, "base": base or BASE[hero]}
+    if (hero, name) in PROMPT: c["kimodo"] = PROMPT[(hero, name)]
     if strokes is not None:
         c["strokes"] = strokes; c["recover"] = recover
         if cancel is not None: c["cancel"] = cancel
@@ -344,11 +366,23 @@ PACK = {
  "world": {"seed": 21, "extent": 1024, "chunk": 64, "levels": 4,
    "terrain": {"amplitude": 22, "scale": 380, "ridged": 0.3, "octaves": 5},
    "zones": [{"name": "field", "ground": "#b99a62", "ground2": "#a8834f", "rock": "#8d7558", "groundKind": "sand", "amplitude": 0.8, "roughness": 0.7,
-              "env": {"sunAngle": [140, 40], "sun": 6.8, "fog": 0.003, "fogColor": "#d9c7a3", "horizon": "#d8cdb4", "cloud": 0.3},
+              "env": {"sunAngle": [128, 24], "sun": 6.4, "sunColor": "#ffd3a0", "zenith": "#7f8da3", "horizon": "#e8d0a4", "fog": 0.0045, "fogColor": "#d9bd90", "cloud": 0.35},   # 黃昏前的斜陽：影子長、顏色暖
               "scatter": [{"prop": {"type": "rock", "color": "#a58a66"}, "density": 0.0016, "scale": [0.6, 2.2]}, {"prop": {"type": "bush", "leaf": "#8a8a4a"}, "density": 0.002, "clump": 60, "scale": [0.5, 0.9]},
                           {"prop": {"type": "grass"}, "density": 0.02, "clump": 30}]}],
    "flatten": [{"at": [0, 0], "radius": 46, "blend": 30}],
-   "structures": [{"type": "camp", "at": [0, -70], "radius": 16}],
+   # 自己組的物件（models/ 底下一個檔一個，用 mooso prop 單獨看）：名字可以當成道具的種類來擺
+   "models": {n: "models/%s.json" % n for n in ["well", "market_stall", "stone_lantern", "campfire", "cart", "pots", "signpost", "gate"]},
+   "structures": [{"type": "arena", "at": [0, 0], "half": 38, "gate": 10, "gateProp": "gate"},      # 戰場：一圈木牆，四邊各一座寨門（敵兵從門口那一側出現）
+                  {"type": "camp", "at": [0, -70], "radius": 16},
+                  {"prop": "well", "at": [0, -70]},
+                  {"prop": "campfire", "at": [4.5, -65.5], "light": "#ff9a4a", "lightPower": 9, "lightRange": 11, "lightY": 0.6},
+                  {"prop": "campfire", "at": [-5, -75], "yaw": 40, "light": "#ff9a4a", "lightPower": 9, "lightRange": 11, "lightY": 0.6},
+                  {"prop": "market_stall", "at": [-6.5, -63], "yaw": 35},
+                  {"prop": "cart", "at": [7, -60], "yaw": -25},
+                  {"prop": "pots", "at": [3.5, -76.5], "yaw": 100},
+                  {"prop": "stone_lantern", "at": [3.6, -52.2], "light": "#ffc27a", "lightPower": 7, "lightRange": 9, "lightY": 1.5},
+                  {"prop": "stone_lantern", "at": [-3.6, -52.2], "light": "#ffc27a", "lightPower": 7, "lightRange": 9, "lightY": 1.5},
+                  {"prop": "signpost", "at": [5.5, -46], "yaw": 15}],
    "spawn": [0, 0]},
  "characters": CH,
  "motions": {k: {"clips": v} for k, v in CL.items()},

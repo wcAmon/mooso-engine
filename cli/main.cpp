@@ -68,7 +68,37 @@ bool loadPack(const std::string& path, Json& pack, std::string* err) {
     pack = Json::parse(text, &e);
     if (!e.empty()) { *err = file + " 不是合法的 JSON：" + e; return false; }
     if (!pack.isObj()) { *err = file + " 的最外層要是一個物件"; return false; }
+    // world.models 的值可以是檔名（相對於 game.json 的資料夾）：用 mooso prop 單獨做好的物件，在這裡帶進來
+    for (size_t i = 0; i < pack.k.size(); i++) {
+        if (pack.k[i] != "world" || !pack.a[i].isObj()) continue;
+        Json& w = pack.a[i];
+        for (size_t q = 0; q < w.k.size(); q++) {
+            if (w.k[q] != "models" || !w.a[q].isObj()) continue;
+            Json& ms = w.a[q];
+            for (size_t m = 0; m < ms.a.size(); m++) {
+                if (!ms.a[m].isStr()) continue;
+                std::string rel = ms.a[m].str(), mt;
+                if (rel.empty() || rel[0] == '/' || rel.find("..") != std::string::npos) { *err = "world.models「" + ms.k[m] + "」的檔名要是 game.json 資料夾底下的相對路徑：" + rel; return false; }
+                if (!readFile(dirOf(file) + "/" + rel, mt)) { *err = "world.models「" + ms.k[m] + "」讀不到 " + dirOf(file) + "/" + rel; return false; }
+                Json mj = Json::parse(mt, &e);
+                if (!e.empty() || !mj.isObj()) { *err = rel + " 不是合法的物件規格：" + (e.empty() ? "最外層要是一個物件" : e); return false; }
+                ms.a[m] = mj;
+            }
+        }
+    }
+    // 旁邊有 forge.json（mooso forge 鍛造出來的全身動作）就一起帶上
+    std::string ft;
+    if (!pack.has("forge") && readFile(dirOf(file) + "/forge.json", ft)) {
+        Json fj = Json::parse(ft, &e);
+        if (e.empty() && fj.isObj()) pack.set("forge", fj);
+    }
     return true;
+}
+// 不含鍛造資料的遊戲包（給伺服器、給人看的原始檔用：那一大段 base64 只有畫面需要）
+static Json withoutForge(const Json& pack) {
+    Json o = Json::obj();
+    for (size_t i = 0; i < pack.k.size(); i++) if (pack.k[i] != "forge") o.set(pack.k[i], pack.a[i]);
+    return o;
 }
 static double nowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -116,12 +146,56 @@ static int cmdCheck(const Args& a) {
     if (def.sim.objective == "defeat" && def.sim.goal > total) warn.push_back("目標要擊破 " + std::to_string(def.sim.goal) + " 個，但所有出生點加起來只有 " + std::to_string(total) + " 個，永遠贏不了");
     if (def.sim.objective == "survive" && def.sim.timeLimit <= 0) warn.push_back("objective 是 survive 但沒有 timeLimit");
     if (!def.sim.arch[def.playerArch].hero) warn.push_back("玩家用的原型（" + def.sim.arch[def.playerArch].name + "）沒有標 hero:true，不能用玩家的操作方式");
+    // 每一種道具都建一次：建不出來是錯誤；寫了卻沒被用到的欄位、面數太多的都提醒
+    size_t propTris = 0, propMax = 0;
+    double propMs = 0, slowMs = 0;
+    std::string slow;
+    for (size_t i = 0; i < r.props.size(); i++) {
+        std::vector<std::string> pw;
+        std::string pe;
+        size_t tris = 0;
+        double p0 = nowMs();
+        std::string ty = r.props[i].str("type", "");
+        if (!lintProp(r.props[i], pw, &pe, &tris)) { printf("錯誤（世界的道具 %zu「%s」）：%s\n", i, ty.c_str(), pe.c_str()); return 1; }
+        double ms = (nowMs() - p0) * 0.5;          // lintProp 連遠距離版本一共建兩次
+        propMs += ms; propTris += tris; propMax = mmax(propMax, tris);
+        if (ms > slowMs) { slowMs = ms; slow = ty; }
+        for (auto& w : pw) warn.push_back("道具 " + std::to_string(i) + "「" + ty + "」的 " + w);
+        if (tris > 60000) warn.push_back("道具 " + std::to_string(i) + "「" + ty + "」有 " + std::to_string(tris) + " 個三角形，同時出現很多個會拖慢畫面（用 mooso prop 看哪裡可以省）");
+    }
+    // 鍛造的全身動作（forge.json）：規格改過的那幾段對不上，執行時會退回程序化動作
+    int fgOk = 0, fgStale = 0, fgNone = 0;
+    bool hasForge = pack["forge"]["sets"].isObj();
+    if (hasForge) {
+        std::string names;
+        for (size_t mi = 0; mi < def.motions.size(); mi++) {
+            const Json& fg = pack["forge"]["sets"][def.motionKeys[mi].c_str()];
+            std::vector<u8> used(def.motions[mi].clips.size(), 0);
+            for (size_t k = 0; k < def.arch.size(); k++) {
+                if (def.arch[k].motion != (int)mi) continue;
+                for (int c : def.sim.arch[k].clip) if (c >= 0) used[c] = 1;
+                std::string pre = def.sim.arch[k].name + ":";
+                for (auto& m : def.sim.moves) if (m.name.rfind(pre, 0) == 0 && m.clip >= 0 && m.clip < (int)used.size()) used[m.clip] = 1;
+            }
+            for (size_t ci = 0; ci < used.size(); ci++) {
+                const Clip& c = def.motions[mi].clips[ci];
+                if (!used[ci] || (c.kimodo.type == Json::Bool && !c.kimodo.b)) continue;
+                const Json& fe = fg[c.name.c_str()];
+                if (!fe.isObj()) fgNone++;
+                else if (fe.str("h", "") == hex64(c.hash)) fgOk++;
+                else { if (fgStale < 6) names += (fgStale ? "、" : "") + def.motionKeys[mi] + "/" + c.name; fgStale++; }
+            }
+        }
+        if (fgStale) warn.push_back("鍛造的動作有 " + std::to_string(fgStale) + " 段過期（動作規格改過，這幾段會退回程序化動作）：" + names + (fgStale > 6 ? "…" : "") + "。重跑 mooso forge 更新");
+    }
     size_t simJson = def.sim.toJson().dump().size();
     if (a.has("json")) {
         Json j = Json::obj();
         j.set("ok", true); j.set("title", def.title); j.set("mode", def.mode); j.set("camera", def.camMode);
         Json ja = Json::arr();
         for (auto& ar : def.sim.arch) { Json q = Json::obj(); q.set("name", ar.name); q.set("character", ar.character); q.set("style", ar.style); q.set("hero", ar.hero); q.set("shooter", ar.shooter); q.set("hp", (f64)ar.hp); ja.push(q); }
+        Json jf = Json::obj(); jf.set("ok", fgOk); jf.set("stale", fgStale); jf.set("missing", fgNone); if (hasForge) j.set("forge", jf);
+        j.set("props", (int)r.props.size()); j.set("propTriangles", (int)propTris); j.set("propBuildMs", propMs);
         j.set("archetypes", ja); j.set("moves", (int)def.sim.moves.size()); j.set("spawnTotal", total); j.set("objective", def.sim.objective); j.set("goal", def.sim.goal);
         Json jw = Json::arr(); for (auto& w : warn) jw.push(w); j.set("warnings", jw);
         printf("%s\n", j.dump(1).c_str());
@@ -143,6 +217,9 @@ static int cmdCheck(const Args& a) {
     if (def.sim.objective == "defeat") printf("（擊破 %d）", def.sim.goal);
     if (def.sim.timeLimit > 0) printf("（%.0f 秒）", def.sim.timeLimit);
     printf("\n玩家出生在 (%.1f, %.1f)，地面高度 %.2f m\n", def.spawnX, def.spawnZ, gy);
+    if (hasForge) printf("鍛造的全身動作（forge.json）：%d 段可用、%d 段過期、%d 段沒有鍛造（用程序化動作）\n", fgOk, fgStale, fgNone);
+    else printf("沒有鍛造資料（forge.json）：全身動作都是程序化的。有 Kimodo 的機器可以跑 mooso forge。\n");
+    if (!r.props.empty()) printf("道具 %zu 種：共 %zu 個三角形（最多的一種 %zu），生成約 %.0f ms（最慢的是 %s，%.0f ms）\n", r.props.size(), propTris, propMax, propMs, slow.c_str(), slowMs);
     printf("規則資料 %zu 位元組；檢查花了 %.0f ms\n", simJson, nowMs() - t0);
     for (auto& w : warn) printf("注意：%s\n", w.c_str());
     printf(warn.empty() ? "沒有發現問題。\n" : "有 %zu 個地方要注意。\n", warn.size());
@@ -306,7 +383,8 @@ static int cmdExport(const Args& a) {
         boot.set("scores", "nomen");
         if (!copyFile(home + "/platform/nomen/server.js", pub + "/server.js")) { printf("錯誤：複製 server.js 失敗\n"); return 1; }
         mkdirs(pub + "/dev/src");
-        writeFile(pub + "/dev/src/game.json", pack.dump(1));
+        writeFile(pub + "/dev/src/game.json", withoutForge(pack).dump(1));
+        if (pack.has("forge")) writeFile(pub + "/dev/src/forge.json", pack["forge"].dump(1));
         writeFile(pub + "/dev/README.md", "# " + def.title + "\n\n用 mooso-engine " + MOOSO_VERSION + " 匯出（`mooso export nomen`）。\n\n"
                   "- `index.html`、`mooso.js`：頁面與瀏覽器外殼\n- `engine.js`：引擎本體（WebAssembly，用 base64 包在 JS 裡）\n- `game.json`：遊戲包（人物、動作、角色、世界）\n"
                   "- `server.js`：房間在伺服器上的程式（排行榜）\n" + (wmode == "regions" ? "- `world/`：預先烘好的世界區域檔，走到哪抓到哪\n" : "") +
@@ -318,7 +396,7 @@ static int cmdExport(const Args& a) {
     if (kind == "server") {
         boot.set("scores", "http");
         if (multi) { Json n = Json::obj(); n.set("mode", "ws"); n.set("url", "/play"); boot.set("net", n); }
-        if (!writeFile(out + "/game.json", pack.dump(1))) { printf("錯誤：寫不進 %s/game.json\n", out.c_str()); return 1; }
+        if (!writeFile(out + "/game.json", withoutForge(pack).dump(1))) { printf("錯誤：寫不進 %s/game.json\n", out.c_str()); return 1; }
         mkdirs(out + "/data");
         // 後端程式：優先放不依賴任何函式庫的 mooso-server
         std::string self, exe;
@@ -401,14 +479,16 @@ static void usage() {
     printf("mooso %s：程式化生成人物、動作、世界的動作／射擊遊戲引擎\n\n"
            "  mooso new <資料夾> [--template action|shooter]     從範本開一個新遊戲\n"
            "  mooso check <game.json>                            檢查遊戲包，列出內容與要注意的地方\n"
-           "  mooso describe [主題]                              查遊戲包怎麼寫（pack、character、motion、world、deploy…）\n"
+           "  mooso describe [主題]                              查遊戲包怎麼寫（pack、character、prop、motion、forge、world、deploy…）\n"
 #ifndef MOOSO_NO_GFX
            "  mooso character <game.json> <人物> <out.png>       把人物畫出來看（五個角度）\n"
+           "  mooso prop <規格.json|game.json> <out.png>         把一個道具或自己組的物件畫出來看（含遠近版本）\n"
            "  mooso motion <game.json> <原型> <動作> <out.png>   把一段動作畫成連續格\n"
            "  mooso shot <game.json> <out.png> [--at x,z …]      世界的截圖\n"
            "  mooso run <game.json> [--bot|--script s.json]      不開視窗跑一場，輸出統計與截圖\n"
            "  mooso fly <game.json> [--speed 40]                 高速飛越世界，量串流會不會破洞、會不會卡\n"
 #endif
+           "  mooso forge <game.json> [--list]                   用 Kimodo 把程序化動作鍛造成全身動作（要另外建 mooso-kimodo）\n"
            "  mooso bake <game.json> <資料夾>                    把世界烘成可以串流的區域檔\n"
            "  mooso export web|nomen|server <game.json> <資料夾> 匯出：靜態網頁／Nomen Land 房間／Ubuntu 伺服器\n"
            "  mooso serve <資料夾> [--port 8080]                 後端：網頁、世界串流、排行榜、多人房間\n"
@@ -423,17 +503,19 @@ int main(int argc, char** argv) {
     if (cmd == "check") return cmdCheck(a);
     if (cmd == "describe") return cmdDescribe(a);
     if (cmd == "bake") return cmdBake(a);
+    if (cmd == "forge") return cmdForge(a);
     if (cmd == "export") return cmdExport(a);
     if (cmd == "serve") return cmdServe(a);
     if (cmd == "version" || cmd == "--version") { printf("mooso %s\n", MOOSO_VERSION); return 0; }
 #ifndef MOOSO_NO_GFX
     if (cmd == "shot") return cmdShot(a);
     if (cmd == "character") return cmdCharacter(a);
+    if (cmd == "prop") return cmdProp(a);
     if (cmd == "motion") return cmdMotion(a);
     if (cmd == "run") return cmdRun(a);
     if (cmd == "fly") return cmdFly(a);
 #else
-    if (cmd == "shot" || cmd == "character" || cmd == "motion" || cmd == "run" || cmd == "fly") { printf("這個版本（mooso-server）不含繪圖功能；請用完整版的 mooso 執行 %s。\n", cmd.c_str()); return 1; }
+    if (cmd == "shot" || cmd == "character" || cmd == "prop" || cmd == "motion" || cmd == "run" || cmd == "fly") { printf("這個版本（mooso-server）不含繪圖功能；請用完整版的 mooso 執行 %s。\n", cmd.c_str()); return 1; }
 #endif
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { usage(); return 0; }
     printf("沒有「%s」這個指令。\n\n", cmd.c_str());

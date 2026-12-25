@@ -103,5 +103,9 @@ void poseTwist(const Skeleton& sk, Pose& p);
 f32 poseArmIk(const Skeleton& sk, Pose& p, int side, Vec3 wrist, Vec3 pole);
 // 腿的 IK：把腳踝放到 ankle，膝蓋朝 pole；不改腳掌的旋轉
 void poseLegIk(const Skeleton& sk, Pose& p, int side, Vec3 ankle, Vec3 pole);
+// 兩段骨的 IK，只做最小的修正：把末端（手腕、腳踝）移到 target，上段、下段各從原本的方向轉到新的方向，
+// 骨頭繞自己軸的扭轉照舊、關節留在原本彎的那一側（bias：再往這個方向偏一點）。已經在 target 上就完全不動。
+// 用在已經有好姿勢、只想微調末端位置的時候（鍛造的動作貼地、握回武器）。回傳搆不到的距離。
+f32 poseLimbIk(const Skeleton& sk, Pose& p, int upper, int lower, int end, Vec3 target, Vec3 bias = Vec3(0));
 
 }  // namespace mo

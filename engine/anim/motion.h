@@ -20,6 +20,13 @@ struct ClipEvent {
     f32 v[4] = {0, 0, 0, 0};
 };
 
+// 鍛造出來的一格骨頭姿勢（mooso forge 用 Kimodo 生成，見 anim/kimodo.h）。和身材無關：
+// 旋轉是「從綁定姿勢轉了多少」的模型空間旋轉，髖的位移以腿長為單位，所以同一份資料可以套在不同體型的人物上。
+struct PoseKey {
+    Vec3 hips;                        // 髖相對綁定位置的位移 ÷ 腿長
+    Quat rot[B_BODY];
+};
+
 struct Clip {
     std::string name;
     f32 fps = 30, duration = 0;
@@ -29,7 +36,24 @@ struct Clip {
     RigPose at(f32 t) const;                                   // t 秒的姿勢（循環動作會繞回去）
     void rootAt(f32 t, f32* fwdSideUpYaw) const;               // t 秒的累計根運動（循環動作可以超過一圈）
     f32 cycleFwd() const { return frames.empty() ? 0 : frames.back()[RP_ROOT_FWD] - frames[0][RP_ROOT_FWD]; }
+
+    // ── 鍛造（可有可無）：程序化的 frames 是編排（時間、根運動、事件、武器的路線），baked 是 Kimodo 補上的全身動作
+    std::string kind;                 // keys／strokes／gait／idle
+    std::string hint;                 // 自動寫出來的英文動作描述（不含主詞），給 Kimodo 當提示
+    Json kimodo;                      // 規格裡的 "kimodo" 欄位：false＝這段不鍛造；{prompt, seeds, stretch, …}＝改設定
+    u64 hash = 0;                     // 規格的雜湊：鍛造資料是不是照現在這份規格做的
+    std::vector<PoseKey> baked;       // 和 frames 一格對一格；空的＝只有程序化動作
+    bool forged() const { return !baked.empty(); }
+    // t 秒的骨頭姿勢（要有 baked）。披風、道具、附屬骨頭照程序化那一格補上。
+    void poseAt(const Skeleton& sk, f32 t, Pose& out) const;
 };
+// 骨頭姿勢軌 ↔ 位元組（每格 138 位元組：髖 3×16 位元、22 根骨頭各 48 位元的四元數；前臂扭轉骨不存，用的時候再算）
+void packPoseKeys(const std::vector<PoseKey>& keys, std::vector<u8>& out);
+bool unpackPoseKeys(const u8* data, size_t size, size_t frames, std::vector<PoseKey>& out);
+// 另一隻手握回武器上（雙手武器、拉弓）：照 rp 的 offhand／offDist，把那隻手的手腕移到武器上該握的位置
+void poseOffhand(const Skeleton& sk, const RigPose& rp, Pose& pose);
+// 同上，只算位置不動姿勢：回傳是哪一隻手（0 左、1 右；沒有就 -1），wrist 是它的手腕該在的位置
+int offhandWrist(const Skeleton& sk, const RigPose& rp, const Pose& pose, Vec3& wrist);
 
 struct MotionSet {
     std::vector<Clip> clips;

@@ -79,7 +79,7 @@ struct Game {
     // 分段載入（瀏覽器用，每一步之間可以更新畫面）：loadBegin 之後一直呼叫 loadStep，回傳進度 0…1；1＝好了，<0＝失敗
     bool loadBegin(Gfx* g, const std::string& packJson, std::string* err);
     f32 loadStep(std::string* err);
-    Json loadPack_; bool loading_ = false;
+    Json loadPack_; bool loading_ = false; size_t propsWarm_ = 0;
     void frame(f32 dt, const PadState& pad, int w, int h, GLuint target = 0);
     void applySnapshot(const Snapshot& s);
     void restart();

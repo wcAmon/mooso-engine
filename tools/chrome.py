@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -27,6 +28,30 @@ def find_chrome():
     raise SystemExit("找不到 Chrome／Chromium")
 
 
+def full_gpu_name(name):
+    """ANGLE 要顯示卡的完整名稱才比得到；給一部分（例如 "3060"）時，用 nvidia-smi 補成完整的（查不到就原樣用）。"""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:  # noqa: BLE001
+        return name
+    names = [x.strip() for x in out.splitlines() if x.strip()]
+    if name in names:
+        return name
+    for n in names:
+        if name.lower() in n.lower():
+            return n
+    return name
+
+
+def _run_exit():
+    """照正常結束的流程收尾（關瀏覽器、刪暫存資料夾），回傳 False 讓呼叫的人接著結束行程。"""
+    try:
+        atexit._run_exitfuncs()
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
 class Page:
     def __init__(self, w=1280, h=720, gpu=True, mobile=False, dpr=None, gpu_name=None, vsync=False, extra=()):
         # vsync=True：照螢幕的更新頻率畫（一秒 60 格），量卡頓要用這個；False：能畫多快畫多快，量 fps 上限
@@ -35,13 +60,19 @@ class Page:
         env = dict(os.environ)
         name = gpu_name or os.environ.get("MOOSO_GPU") or os.environ.get("ANGLE_PREFERRED_DEVICE")
         if gpu and name:
-            env["ANGLE_PREFERRED_DEVICE"] = name
+            env["ANGLE_PREFERRED_DEVICE"] = full_gpu_name(name)
         self.p = subprocess.Popen(
             [find_chrome(), "--headless=new", "--no-first-run", "--no-default-browser-check", "--password-store=basic",
              "--autoplay-policy=no-user-gesture-required", "--hide-scrollbars", "--mute-audio"] + ([] if vsync else ["--disable-gpu-vsync", "--disable-frame-rate-limit"]) + [
              "--remote-debugging-port=0", "--user-data-dir=" + self.dir, "--window-size=%d,%d" % (w, h)] + gl + list(extra) + ["about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         atexit.register(self.drop)
+        # 被 timeout／kill 中止時也要收掉瀏覽器和它的暫存資料夾（一個一百多 MB，留在 /tmp 會把配額吃光）
+        try:
+            if signal.getsignal(signal.SIGTERM) in (signal.SIG_DFL, None):
+                signal.signal(signal.SIGTERM, lambda *_: os._exit(143) if not _run_exit() else None)
+        except ValueError:      # 不在主執行緒：沒辦法裝，照舊
+            pass
         target = None
         for _ in range(150):
             try:
@@ -179,8 +210,11 @@ class Page:
             self.p.wait()
         except Exception:
             pass
-        time.sleep(0.2)
-        shutil.rmtree(self.dir, ignore_errors=True)
+        for _ in range(12):         # 瀏覽器的子行程收掉之前還會寫檔：多試幾次到資料夾真的不見
+            time.sleep(0.2)
+            shutil.rmtree(self.dir, ignore_errors=True)
+            if not os.path.exists(self.dir):
+                break
 
     def close(self):
         atexit.unregister(self.drop)

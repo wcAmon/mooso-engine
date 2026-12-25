@@ -1,0 +1,100 @@
+{
+  "type": "model",
+  "color": "#a8623c",
+  "material": "clay",
+  "rough": 0.75,
+  "box": [[-0.75, 0, -0.45], [0.75, 0.8, 0.45]],
+  "parts": [
+    {
+      "shape": "lathe",
+      "profile": [[0, 0], [0.16, 0], [0.3, 0.2], [0.33, 0.42], [0.24, 0.62], [0.15, 0.7], [0.19, 0.78], [0.17, 0.79], [0.12, 0.71]],
+      "sides": 10,
+      "mods": [
+        {
+          "subdivide": 2
+        },
+        {
+          "tint": 0.12,
+          "scale": 5,
+          "bottom": 0.8
+        },
+        {
+          "weather": 0.4,
+          "scale": 6
+        }
+      ]
+    },
+    {
+      "shape": "lathe",
+      "profile": [[0, 0], [0.11, 0], [0.2, 0.14], [0.2, 0.3], [0.13, 0.4], [0.15, 0.46], [0.13, 0.46], [0.1, 0.41]],
+      "sides": 10,
+      "at": [0.52, 0, 0.12],
+      "color": "#8f8a80",
+      "mods": [
+        {
+          "subdivide": 2
+        },
+        {
+          "tint": 0.15,
+          "scale": 7
+        }
+      ]
+    },
+    {
+      "shape": "cylinder",
+      "radius": 0.2,
+      "radius2": 0.24,
+      "height": 0.34,
+      "sides": 8,
+      "at": [-0.52, 0, -0.05],
+      "color": "#6e5a44",
+      "material": "wood",
+      "mods": [
+        {
+          "crease": 40
+        },
+        {
+          "subdivide": 2
+        },
+        {
+          "weather": 0.5,
+          "scale": 6
+        }
+      ]
+    },
+    {
+      "shape": "blob",
+      "items": [
+        {
+          "ball": [-0.5, 0.4, -0.05, 0.21, 0.14, 0.21]
+        },
+        {
+          "ball": [-0.47, 0.52, -0.03, 0.1]
+        },
+        {
+          "cut": {
+            "ball": [-0.44, 0.66, -0.02, 0.06]
+          }
+        }
+      ],
+      "blend": 0.07,
+      "noise": {
+        "amount": 0.012,
+        "scale": 10
+      },
+      "color": "#c9b48a",
+      "material": "cloth",
+      "rough": 0.95
+    },
+    {
+      "shape": "cylinder", "radius": 0.165, "height": 0.022, "sides": 14, "at": [0.52, 0.455, 0.12],
+      "color": "#7b5d3c", "material": "wood",
+      "mods": [{"bevel": 0.005}, {"weather": 0.5, "scale": 8}]
+    },
+    {
+      "shape": "lathe", "profile": [[0.0, 0.006], [0.07, 0.008], [0.13, 0.05], [0.16, 0.11]], "sides": 14, "at": [0.08, 0, 0.42],
+      "color": "#b98a5a",
+      "mods": [{"solidify": 0.012}, {"subdivide": 1}, {"tint": 0.1, "scale": 8}]
+    }
+  ]
+}

@@ -11,7 +11,7 @@
     ],
     "structures": [
       {"type": "rooms", "at": [-30, -30], "zone": "ward", "cell": 3, "height": 3.2,
-       "wall": "#aab3b0", "floor": "#7f8a8c", "lampColor": "#fff1d6", "lampPower": 52,
+       "wall": "#aab3b0", "floor": "#7f8a8c", "wet": 0.6, "lampColor": "#fff1d6", "lampPower": 52,
        "grid": [
          "####################",
          "#S....#..1..#......#",

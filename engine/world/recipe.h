@@ -40,12 +40,14 @@ bool decodeNode(const u8* data, size_t len, NodeData& out);
 std::string base64(const u8* data, size_t n);
 bool unbase64(const std::string& s, std::vector<u8>& out);
 
-struct ScatterRule { u16 prop = 0; u8 cls = 0; f32 density = 0.001f, scaleMin = 0.8f, scaleMax = 1.25f, slopeMax = 0.6f, clump = 0, hMin = -1e9f, hMax = 1e9f; };
+// variants：同一條規則有幾種長相（道具表裡連續的幾項，種子不同），每一棵照自己的雜湊挑一種。spacing：兩個之間至少隔多遠（相對於平均間距）
+struct ScatterRule { u16 prop = 0; u8 cls = 0, variants = 1; f32 density = 0.001f, scaleMin = 0.8f, scaleMax = 1.25f, slopeMax = 0.6f, clump = 0, hMin = -1e9f, hMax = 1e9f, spacing = 0.57f; };
 struct Zone {
     std::string name;
     Env env;
     Rgb8 ground{96, 110, 62}, ground2{120, 112, 70}, rock{110, 104, 96};
     u8 groundKind = K_GRASS;
+    u8 wet = 0;                              // 地面濕的程度 0～7（雨後的石板路）
     f32 amplitude = 1, roughness = 1;
     std::vector<ScatterRule> scatter;
 };
@@ -59,6 +61,7 @@ struct Rooms {                               // 格子地圖的室內建築
     std::vector<std::string> grid;
     Rgb8 wall{176, 180, 178}, floor{138, 142, 146}, ceil{170, 172, 170};
     u8 wallKind = K_CONCRETE, floorKind = K_TILE;
+    u8 wet = 0;                              // 地板濕的程度 0～7（越濕越亮、倒影越清楚）
     Vec3 lampColor{62, 58, 50};
     f32 lampRange = 13;
     int zone = -1;                           // 走進去時用哪個分區的環境（-1 不換）
@@ -81,6 +84,7 @@ struct WorldRecipe {
     std::vector<Rooms> rooms;
     std::vector<Placed> placed;
     std::vector<Json> props;                 // 道具表：撒的東西、擺的東西都是這裡的編號
+    Json models;                             // 具名的物件（world.models）：道具規格寫 {"type": "名字"} 就換成它
     Vec3 spawn{0, 0, 0};
     std::vector<Marker> markers;
 
@@ -93,6 +97,9 @@ struct WorldRecipe {
     void generate(int level, i32 nx, i32 nz, NodeData& out) const;
     f64 nodeSize(int level) const { return (f64)chunk * (f64)(1 << level); }
     int propIndex(const Json& spec);         // 道具規格 → 編號（沒有就加進表裡）
+    // 把具名的物件換成它的配方（規格裡的其他欄位蓋在上面，例如換 seed、color）；物件裡的 prop 零件、scatter 的零件也照樣換
+    Json resolveProp(const Json& spec, int depth = 0) const;
+    void resolveParts(Json& parts, int depth) const;
 };
 
 }  // namespace mo

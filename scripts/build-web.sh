@@ -9,7 +9,7 @@ if [ ! -x "$W/bin/clang++" ]; then echo "找不到 wasi-sdk：請把它解壓縮
 O=$R/build/web/obj
 mkdir -p "$O" "$R/runtime/web"
 FLAGS="--target=wasm32-wasip1 -std=c++20 -O2 -ffp-contract=off -fno-exceptions -fno-rtti -DNDEBUG -fvisibility=hidden -I$R"
-SRCS="engine/core/json.cpp engine/core/png.cpp engine/gen/mesh.cpp engine/gen/skeleton.cpp engine/gen/poly.cpp engine/gen/props.cpp engine/gen/body.cpp
+SRCS="engine/core/json.cpp engine/core/png.cpp engine/gen/mesh.cpp engine/gen/lod.cpp engine/gen/skeleton.cpp engine/gen/poly.cpp engine/gen/props.cpp engine/gen/model.cpp engine/gen/flora.cpp engine/gen/body.cpp engine/gen/humanoid.cpp
       engine/gfx/shaders.cpp engine/gfx/render.cpp engine/anim/rig.cpp engine/anim/motion.cpp engine/anim/library.cpp engine/anim/animator.cpp
       engine/world/recipe.cpp engine/world/solids.cpp engine/world/world.cpp engine/sim/sim.cpp engine/app/gamedef.cpp engine/app/game.cpp platform/web/web.cpp"
 newest_h=$(ls -t $(find "$R/engine" "$R/platform" -name "*.h") | head -1)

@@ -14,12 +14,13 @@
 import argparse
 import json
 import os
+import signal
 import sys
 import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chrome import Page  # noqa: E402
+from chrome import Page, _run_exit  # noqa: E402
 
 PROBE = """(function () {
   var m = window.__mooso;
@@ -183,6 +184,8 @@ def run(i, a, results):
 
 
 def main():
+    # 被 timeout／kill 中止時也收掉瀏覽器和它在 /tmp 的暫存資料夾（瀏覽器是在別的執行緒開的，訊號要在主執行緒接）
+    signal.signal(signal.SIGTERM, lambda *_: (_run_exit(), os._exit(143)))
     ap = argparse.ArgumentParser(description="在無頭 Chrome 裡測試匯出的 mooso 遊戲")
     ap.add_argument("url")
     ap.add_argument("--seconds", type=float, default=10)

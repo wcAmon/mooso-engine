@@ -20,17 +20,21 @@ bool Game::loadBegin(Gfx* g, const std::string& packJson, std::string* err) {
     if (p["world"].has("stream")) { if (!world.setHeader(p["world"]["stream"], err)) return false; }
     else if (!world.setRecipe(p["world"], err)) return false;
     def = GameDef();
-    loading_ = true;
+    loading_ = true; propsWarm_ = 0;
     return true;
 }
 f32 Game::loadStep(std::string* err) {
     if (!loading_) return ready ? 1.0f : -1.0f;
     const Json& p = loadPack_;
     Gfx* g = gfx;
-    size_t n = p["characters"].k.size();
+    size_t n = p["characters"].k.size(), np = g ? world.recipe.props.size() : 0;
     if (def.characters.size() < n) {            // 一次長一個人物
         if (!def.addCharacter(p, def.characters.size(), err, g != nullptr)) { loading_ = false; return -1; }
-        return (f32)def.characters.size() / (f32)(n + 1);
+        return (f32)def.characters.size() / (f32)(n + np + 1);
+    }
+    if (propsWarm_ < np) {                       // 道具也先建好（一次一種）：進遊戲之後第一次看到某種東西才不會卡一下
+        world.prop((int)propsWarm_++);
+        return (f32)(n + propsWarm_) / (f32)(n + np + 1);
     }
     loading_ = false;
     if (!def.build(p, &world.recipe, err, g != nullptr, true)) return -1;
@@ -268,7 +272,7 @@ void Game::drawEntities(f32 dt, f32 alpha, f32 aspect) {
             v.anim.aimPitch += ((aimClip ? e.pitch / DEG : 0.0f) - v.anim.aimPitch) * mmin(1.0f, 14 * adt);
             v.anim.update(adt);
             Pose pose;
-            rigSolve(ch.sk, v.anim.out, pose);
+            v.anim.solve(ch.sk, pose);
             poseSkin(ch.sk, pose, v.skin);
             if (len2(ch.weaponInfo.muzzle) > 1e-6f) {         // 槍口在哪（子彈軌跡與槍口火光從這裡出來）
                 Xf pb = poseBone(ch.sk, pose, B_PROP_R);
