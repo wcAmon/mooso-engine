@@ -214,6 +214,7 @@ void envFrom(const Json& j, Env& e) {
     e.exposure = j.f("exposure", e.exposure); e.autoKey = j.f("autoExposure", e.autoKey); e.saturation = j.f("saturation", e.saturation); e.contrast = j.f("contrast", e.contrast);
     e.vignette = j.f("vignette", e.vignette); e.bloom = j.f("bloom", e.bloom); e.shafts = j.f("shafts", e.shafts); e.gi = j.f("gi", e.gi);
     e.windStrength = j.f("wind", e.windStrength);
+    e.mountains = mclamp(j.f("mountains", e.mountains), 0.0f, 3.0f); lin("mountainColor", e.mountainColor, 1);
 }
 Json envTo(const Env& e) {
     Json j = Json::obj();
@@ -221,6 +222,7 @@ Json envTo(const Env& e) {
     j.set("ground", Json::vec(e.ground)); j.set("fogColor", Json::vec(e.fogColor));
     j.set("sky", e.skyIntensity); j.set("cloud", e.cloud); j.set("ambient", e.ambient); j.set("fog", e.fogDensity); j.set("fogFalloff", e.fogFalloff); j.set("fogBase", e.fogBase); j.set("fogMax", e.fogMax);
     j.set("exposure", e.exposure); j.set("autoExposure", e.autoKey); j.set("saturation", e.saturation); j.set("contrast", e.contrast); j.set("vignette", e.vignette); j.set("bloom", e.bloom); j.set("shafts", e.shafts); j.set("gi", e.gi); j.set("wind", e.windStrength);
+    if (e.mountains > 0) { j.set("mountains", e.mountains); j.set("mountainColor", Json::vec(e.mountainColor)); }
     return j;
 }
 u8 clsFor(const std::string& type) {
@@ -313,6 +315,7 @@ bool WorldRecipe::load(const Json& j, std::string* err) {
             r.cls = (u8)s.i("class", clsFor(ty));
             r.density = s.f("density", 0.002f); r.scaleMin = s["scale"][0].f(0.8f); r.scaleMax = s["scale"][1].f(1.25f);
             r.slopeMax = s.f("slopeMax", 0.6f); r.clump = s.f("clump", 0); r.hMin = s.f("above", -1e9f); r.hMax = s.f("below", 1e9f);
+            r.onFlat = s.boolean("onFlat", false);
             q.scatter.push_back(r);
         }
         zones.push_back(q);
@@ -536,7 +539,7 @@ void WorldRecipe::generate(int level, i32 nx, i32 nz, NodeData& o) const {
         Vec3 c(0); int best = 0;
         for (size_t i = 0; i < zones.size(); i++) {
             if (w[i] <= 0) continue;
-            Rgb8 g = mixrgb(zones[i].ground, zones[i].ground2, msat(n * 1.4f - 0.2f));
+            Rgb8 g = mixrgb(zones[i].ground, zones[i].ground2, msat(n * 1.4f - 0.2f + (n2 - 0.5f) * 0.7f));
             Rgb8 m = mixrgb(g, zones[i].rock, msmooth(0.55f, 0.95f, slope + n2 * 0.15f));
             c += Vec3(m.r, m.g, m.b) * w[i];
             if (w[i] > w[best]) best = (int)i;
@@ -586,8 +589,8 @@ void WorldRecipe::generate(int level, i32 nx, i32 nz, NodeData& o) const {
             if ((hash32(hsh + 1) >> 8) * (1.0f / 16777216.0f) >= keep) continue;
             bool blocked = false;
             for (auto& f : flats) {
-                if (f.hx > 0) { if (mabs((f32)(x - f.x)) < f.hx + 1 && mabs((f32)(z - f.z)) < f.hz + 1) blocked = true; }
-                else { f64 dx = x - f.x, dz = z - f.z; if (dx * dx + dz * dz < (f64)(f.radius + 3) * (f.radius + 3)) blocked = true; }
+                if (f.hx > 0) { if (mabs((f32)(x - f.x)) < f.hx + 1 && mabs((f32)(z - f.z)) < f.hz + 1) blocked = true; }      // 室內：一律不長
+                else if (!r.onFlat) { f64 dx = x - f.x, dz = z - f.z; if (dx * dx + dz * dz < (f64)(f.radius + 3) * (f.radius + 3)) blocked = true; }
             }
             if (blocked) continue;
             f32 h = localH(x, z);

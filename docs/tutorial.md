@@ -147,7 +147,10 @@
     "world": {"models": {"gate": "models/gate.json"},
               "structures": [{"prop": "gate", "at": [0, -38]}]}
 
-寫法見 `mooso describe prop`；`examples/musou/models/` 有八個可以直接改的例子。
+寫法見 `mooso describe prop`；`examples/musou/models/` 有十個可以直接改的例子（寨門、火盆、戰鼓、水井、攤位…）。
+
+空地看起來太空？在分區的 `scatter` 加上 `"onFlat": true` 的草與碎石（整平的地方預設不撒東西），
+在 `env` 加 `"mountains": 1` 就有遠山。
 
 ## 5b. 把動作鍛造成自然的全身動作（選用）
 
@@ -223,4 +226,5 @@
 - `examples/shooter`：室內射擊，手電筒、聚光燈、門；地板是濕的（`wet`），會映出燈和敵人。
 - `examples/musou`：五位可以換的武將，每人十六招自己寫的動作，用到抓摔、閃到背後、範圍爆發、
   各種飛行物路徑。`game.json` 是 `build.py` 產生的——招式多的時候用腳本產生遊戲包比手寫好維護。
-  `forge.json` 是鍛造好的 215 段全身動作；`models/` 是自己組的場景物件（寨門、水井、攤位…）；戰場用 `arena` 圍起來。
+  `forge.json` 是鍛造好的 215 段全身動作；`models/` 是自己組的場景物件（寨門、火盆、戰鼓、水井、攤位…）；戰場用 `arena` 圍起來，
+  地上撒草與碎石、天邊有遠山；鏡頭用的是慢慢跟上的動作鏡頭（`camera` 的 `follow`、`lead`、`rushFov`）。

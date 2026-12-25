@@ -605,7 +605,7 @@ void Clip::poseAt(const Skeleton& sk, f32 t, Pose& out) const {
     for (int k = 0; k < B_BODY; k++) out.rot[k] = nlerp(a.rot[k], b.rot[k], u);
     out.rot[B_PROP_R] = out.rot[B_HAND_R]; out.rot[B_PROP_L] = out.rot[B_HAND_L];
     f32 cape = frames[i][RP_CAPE] + (frames[mmin(i + 1, n - 1)][RP_CAPE] - frames[i][RP_CAPE]) * u;
-    out.rot[B_BACK] = norm(out.rot[B_CHEST] * qx(cape * DEG));
+    out.rot[B_BACK] = norm(out.rot[B_CHEST] * qx(-cape * DEG));
     for (int k = B_AUX0; k < B_COUNT; k++) out.rot[k] = sk.parent[k] >= 0 ? out.rot[sk.parent[k]] : out.rot[B_CHEST];
     poseTwist(sk, out);
 }

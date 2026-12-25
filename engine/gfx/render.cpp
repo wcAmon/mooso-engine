@@ -24,6 +24,7 @@ struct FrameU {
     f32 cascade[4], cascadeTexel[4], shadowInfo[4], camPos[4], screen[4], sunDir[4], sunColor[4], skyZenith[4], skyHorizon[4], ground[4], fogColor[4], fogParams[4],
         wind[4], proj[4], grid[4], gi0[4], gi1[4], giDim[4], giBase0[4], giBase1[4], quality[4], misc[4], grade[4];
     f32 prevViewProj[16], prevCam[4];
+    f32 mount[4], mountColor[4];
 };
 FrameU FU;
 f32 g_spotMat[4][16];
@@ -316,13 +317,13 @@ void Gfx::fxBeam(Vec3 a, Vec3 b, f32 width, Vec3 color, f32 alpha) {
     const int order[6] = {0, 1, 2, 0, 2, 3};
     for (int i : order) fx.push_back({{P[i].x, P[i].y, P[i].z}, {color.x, color.y, color.z, alpha}, {uv[i][0], uv[i][1], 1}});
 }
-void Gfx::fxRibbon(const Vec3* a, const Vec3* b, int n, Vec3 color, f32 alpha) {
+void Gfx::fxRibbon(const Vec3* a, const Vec3* b, int n, Vec3 color, f32 alpha, int kind) {
     for (int i = 0; i + 1 < n; i++) {
         f32 u0 = (f32)i / (n - 1), u1 = (f32)(i + 1) / (n - 1);
         Vec3 P[4] = {a[i] - cam.pos, b[i] - cam.pos, b[i + 1] - cam.pos, a[i + 1] - cam.pos};
         const f32 uv[4][2] = {{u0, 0.5f}, {u0, 1}, {u1, 1}, {u1, 0.5f}};
         const int order[6] = {0, 1, 2, 0, 2, 3};
-        for (int k : order) fx.push_back({{P[k].x, P[k].y, P[k].z}, {color.x, color.y, color.z, alpha}, {uv[k][0], uv[k][1], 1}});
+        for (int k : order) fx.push_back({{P[k].x, P[k].y, P[k].z}, {color.x, color.y, color.z, alpha}, {uv[k][0], uv[k][1], (f32)kind}});
     }
 }
 
@@ -823,6 +824,8 @@ void Gfx::end(GLuint target) {
     set4(FU.prevCam, (f32)(origin[0] + cam.pos.x - prevCam[0]), (f32)(origin[1] + cam.pos.y - prevCam[1]), (f32)(origin[2] + cam.pos.z - prevCam[2]), ssrOn ? 1.0f : 0.0f);
     set4(FU.misc, (f32)(frame & 63), q.hdr ? 0.0f : 1.0f, q.ao ? 1.0f : 0.0f, 0);
     set4(FU.grade, env.saturation, env.contrast, env.vignette, 0);
+    set4(FU.mount, env.mountains, 0, 0, 0);
+    set4(FU.mountColor, env.mountainColor.x, env.mountainColor.y, env.mountainColor.z, 0);
     glBindBuffer(GL_UNIFORM_BUFFER, uboFrame);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(FrameU), &FU);
 

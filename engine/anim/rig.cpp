@@ -98,7 +98,7 @@ void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out) {
     q[B_HEAD] = slerp(chestQ, lookQ, 0.8f);
     q[B_NECK] = slerp(chestQ, q[B_HEAD], 0.5f);
     q[B_CLAV_L] = q[B_CLAV_R] = chestQ;
-    q[B_BACK] = norm(chestQ * pitchQ(rp[RP_CAPE]));
+    q[B_BACK] = norm(chestQ * pitchQ(-rp[RP_CAPE]));      // 披風掛在背後往下垂：繞 X 軸轉負的角度，下襬才是往後、往上掀（正的會轉進身體裡）
     for (int b = B_AUX0; b < B_COUNT; b++) q[b] = sk.parent[b] >= 0 ? q[sk.parent[b]] : chestQ;      // 附屬骨頭先跟著父骨頭；會擺動的由執行期另外算
     Vec3 spineJ = out.hips + rot(hipsQ, R[B_SPINE] - R[B_HIPS]);
     Vec3 spine2J = spineJ + rot(spineQ, R[B_SPINE2] - R[B_SPINE]);

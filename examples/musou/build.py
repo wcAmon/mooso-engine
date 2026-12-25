@@ -338,7 +338,7 @@ CH = {
    "outfit": [{"type": "tunic", "color": "#54693f", "sleeve": "short", "length": 0.3}, {"type": "pants", "color": "#454236"}, {"type": "boots", "color": "#2a2522"}, {"type": "vest", "color": "#6a4a2c"}, {"type": "belt"}],
    "weapons": [{"type": "sword", "length": 0.9}]},
  "guard": {"detail": 0, "body": {"height": 1.8, "build": 0.75, "shoulders": 1.1}, "skin": "#c68a62", "hair": {"style": "short", "color": "#1d1512"},
-   "outfit": [{"type": "tunic", "color": "#34495e", "sleeve": "long", "length": 0.35}, {"type": "pants", "color": "#2f3640"}, {"type": "boots", "color": "#24262b"}, {"type": "cuirass", "color": "#6d747b", "material": "rust"}, {"type": "helmet", "color": "#59626b", "material": "rust"}, {"type": "belt"}],
+   "outfit": [{"type": "tunic", "color": "#34495e", "sleeve": "long", "length": 0.35}, {"type": "pants", "color": "#2f3640"}, {"type": "boots", "color": "#24262b"}, {"type": "cuirass", "color": "#5a626b", "material": "steel"}, {"type": "helmet", "color": "#4d565f", "material": "steel"}, {"type": "belt"}],
    "weapons": [{"type": "sword", "length": 0.9}, {"type": "shield", "hand": "L", "radius": 0.5, "color": "#2f4454", "trim": "#8d979f"}]},
 }
 
@@ -362,17 +362,25 @@ for name, style, ms, k, ai in FOES:
     ARCH.append({"name": name, "character": name, "style": style, "motions": ms, "run": 4.2, "walk": 1.5, "attackEvery": 5.0, "shoutChance": 0.05, "sight": 80, **k, "ai": ai, **({"leap": "leap"} if "leapChance" in k else {}), "moves": FOE_MOVES})
 
 PACK = {
- "title": "銀槍無雙", "mode": "action", "seed": 11, "engage": 2, "bounds": 34,
+ "title": "銀槍無雙", "mode": "action", "seed": 11, "engage": 2, "bounds": 29,
  "world": {"seed": 21, "extent": 1024, "chunk": 64, "levels": 4,
    "terrain": {"amplitude": 22, "scale": 380, "ridged": 0.3, "octaves": 5},
-   "zones": [{"name": "field", "ground": "#b99a62", "ground2": "#a8834f", "rock": "#8d7558", "groundKind": "sand", "amplitude": 0.8, "roughness": 0.7,
-              "env": {"sunAngle": [128, 24], "sun": 6.4, "sunColor": "#ffd3a0", "zenith": "#7f8da3", "horizon": "#e8d0a4", "fog": 0.0045, "fogColor": "#d9bd90", "cloud": 0.35},   # 黃昏前的斜陽：影子長、顏色暖
+   "zones": [{"name": "field", "ground": "#c9b283", "ground2": "#a48f5c", "rock": "#8d7558", "groundKind": "ground", "amplitude": 0.8, "roughness": 0.7,
+              "env": {"sunAngle": [128, 24], "sun": 6.4, "sunColor": "#ffd3a0", "zenith": "#7f8da3", "horizon": "#e8d0a4", "fog": 0.0045, "fogColor": "#d9bd90", "cloud": 0.35, "mountains": 1.0, "mountainColor": "#77788f"},   # 黃昏前的斜陽：影子長、顏色暖
               "scatter": [{"prop": {"type": "rock", "color": "#a58a66"}, "density": 0.0016, "scale": [0.6, 2.2]}, {"prop": {"type": "bush", "leaf": "#8a8a4a"}, "density": 0.002, "clump": 60, "scale": [0.5, 0.9]},
-                          {"prop": {"type": "grass"}, "density": 0.02, "clump": 30}]}],
+                          # 戰場裡也長的（onFlat）：一叢一叢的枯草、踢得到也不會擋路的碎石
+                          {"prop": {"type": "grass", "size": 0.34, "blades": 7, "color": "#6f7436", "tip": "#cdbf6e"}, "density": 0.45, "clump": 11, "scale": [0.6, 1.5], "onFlat": True, "variants": 3},
+                          {"prop": {"type": "grass", "size": 0.26, "blades": 5, "color": "#7a7a3c", "tip": "#d6c77a"}, "density": 0.26, "scale": [0.6, 1.3], "onFlat": True, "variants": 2},
+                          {"prop": {"type": "rock", "size": 0.22, "color": "#b9a888", "solid": False}, "density": 0.035, "scale": [0.4, 1.3], "onFlat": True, "class": 0}]}],
    "flatten": [{"at": [0, 0], "radius": 46, "blend": 30}],
    # 自己組的物件（models/ 底下一個檔一個，用 mooso prop 單獨看）：名字可以當成道具的種類來擺
-   "models": {n: "models/%s.json" % n for n in ["well", "market_stall", "stone_lantern", "campfire", "cart", "pots", "signpost", "gate"]},
-   "structures": [{"type": "arena", "at": [0, 0], "half": 38, "gate": 10, "gateProp": "gate"},      # 戰場：一圈木牆，四邊各一座寨門（敵兵從門口那一側出現）
+   "models": {n: "models/%s.json" % n for n in ["well", "market_stall", "stone_lantern", "campfire", "cart", "pots", "signpost", "gate", "brazier", "drum"]},
+   "structures": [{"type": "arena", "at": [0, 0], "half": 33, "gate": 10, "gateProp": "gate"},      # 戰場：一圈木牆，四邊各一座寨門（敵兵從門口那一側出現）
+                  # 四個角落的火盆、南北門兩旁的戰鼓、牆外的營帳
+                  *[{"prop": "brazier", "at": [sx * 29.5, sz * 29.5], "light": "#ff9a4a", "lightPower": 10, "lightRange": 13, "lightY": 2.0} for sx in (-1, 1) for sz in (-1, 1)],
+                  *[{"prop": "drum", "at": [sx * 9.5, sz * 31.0], "yaw": 0} for sx in (-1, 1) for sz in (-1, 1)],
+                  *[{"prop": {"type": "tent", "color": "#e6dcc4", "trim": "#a8322a"}, "at": [x, z], "yaw": yaw} for x, z, yaw in
+                    [(-43, -17, 20), (-45, 4, 80), (-42, 21, 140), (43, -19, -30), (46, 2, 100), (42, 20, 200), (-18, -44, 60), (17, -45, 10), (-20, 44, 170), (19, 45, 120)]],
                   {"type": "camp", "at": [0, -70], "radius": 16},
                   {"prop": "well", "at": [0, -70]},
                   {"prop": "campfire", "at": [4.5, -65.5], "light": "#ff9a4a", "lightPower": 9, "lightRange": 11, "lightY": 0.6},
@@ -389,13 +397,13 @@ PACK = {
  "projectiles": PROJ,
  "archetypes": ARCH,
  "spawns": [
-   {"archetype": "soldier", "at": [0, -30], "radius": 4, "count": 100000, "interval": 0.5, "maxAlive": 24},
-   {"archetype": "raider", "at": [30, 0], "radius": 4, "count": 100000, "interval": 0.7, "maxAlive": 22},
-   {"archetype": "soldier", "at": [-30, 0], "radius": 4, "count": 100000, "interval": 0.9, "maxAlive": 20},
-   {"archetype": "guard", "at": [0, 30], "radius": 4, "count": 100000, "interval": 1.6, "maxAlive": 18}],
+   {"archetype": "soldier", "at": [0, -27], "radius": 4, "count": 100000, "interval": 0.5, "maxAlive": 24},
+   {"archetype": "raider", "at": [27, 0], "radius": 4, "count": 100000, "interval": 0.7, "maxAlive": 22},
+   {"archetype": "soldier", "at": [-27, 0], "radius": 4, "count": 100000, "interval": 0.9, "maxAlive": 20},
+   {"archetype": "guard", "at": [0, 27], "radius": 4, "count": 100000, "interval": 1.6, "maxAlive": 18}],
  "objective": {"type": "endless"},
  "player": {"archetype": "spear", "at": [0, 0], "yaw": 0, "revive": True, "choices": ["spear", "dagger", "bow", "iron", "knight"]},
- "camera": {"distance": 7.2, "height": 1.0, "fov": 58},
+ "camera": {"distance": 6.3, "height": 0.67, "fov": 46, "pitch": 19, "follow": 9, "lead": 0.5, "rushFov": 7},
  "controls": {"jumpSprint": True, "keys": {"ShiftLeft": "guard", "ShiftRight": "guard", "KeyJ": "light", "KeyK": "heavy"}},
 }
 

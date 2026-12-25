@@ -10,7 +10,8 @@
          {"prop": {"type": "tree"}, "density": 0.0035, "clump": 90, "scale": [0.8, 1.4]},
          {"prop": {"type": "bush"}, "density": 0.006, "clump": 40},
          {"prop": {"type": "rock"}, "density": 0.0015, "scale": [0.5, 1.8]},
-         {"prop": {"type": "grass"}, "density": 0.05, "clump": 25}
+         {"prop": {"type": "grass"}, "density": 0.3, "clump": 16, "onFlat": true, "variants": 3},
+          {"prop": {"type": "grass", "size": 0.3, "blades": 6}, "density": 0.12, "onFlat": true, "variants": 2}
        ]},
       {"name": "dunes", "ground": "#c9a868", "ground2": "#b48e55", "rock": "#9a7f5f", "groundKind": "sand", "amplitude": 0.55, "roughness": 0.6,
        "env": {"sunAngle": [150, 58], "sun": 7.5, "fog": 0.0034, "fogColor": "#d9c7a3", "horizon": "#d8cdb4", "cloud": 0.12, "exposure": 0.92},

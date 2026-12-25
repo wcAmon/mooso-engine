@@ -65,6 +65,8 @@ layout(std140) uniform Frame {
   vec4 uGrade;
   mat4 uPrevViewProj;
   vec4 uPrevCam;
+  vec4 uMount;
+  vec4 uMountColor;
 };
 struct Light { vec4 posRange; vec4 colorType; vec4 dirCone; vec4 extra; };
 layout(std140) uniform Lights { Light uLights[96]; };
@@ -408,7 +410,7 @@ void main() {
       rough = clamp(rough + ((w1 - 0.5) * 0.30 + (w2 - 0.5) * 0.10) * det, 0.06, 1.0);
       albedo *= mix(1.0, 0.86 + 0.24 * w1, det);
       if (kind == K_CHAIN) { vec3 q = vObj * 170.0; h = abs(sin(q.x + sin(q.y * 2.0) * 0.5)) * abs(sin(q.y)) + abs(sin(q.z)) * 0.5; bk = 0.004 * det; albedo *= 0.7 + 0.5 * h; }
-      if (kind == K_RUST) { float rr = smoothstep(0.42, 0.62, vnoise(vObj * 9.0) * 0.6 + vnoise(vObj * 31.0) * 0.4); albedo = mix(albedo, vec3(0.19, 0.07, 0.03) * (0.6 + 0.8 * w2), rr); metal *= 1.0 - rr; rough = mix(rough, 0.92, rr); h = rr + w2 * 0.3; bk = 0.002 * det; }
+      if (kind == K_RUST) { float rr = smoothstep(0.50, 0.68, vnoise(vObj * 13.0) * 0.6 + vnoise(vObj * 41.0) * 0.4); albedo = mix(albedo, vec3(0.105, 0.052, 0.03) * (0.6 + 0.8 * w2), rr); metal *= 1.0 - rr; rough = mix(rough, 0.92, rr); h = rr + w2 * 0.3; bk = 0.002 * det; }
     }
   }
   else if (kind == K_WOOD || kind == K_BARK) {
@@ -561,7 +563,26 @@ void main() {
     c = mix(c, cc, cl * 0.9);
   }
   float f = uFogParams.w * (1.0 - smoothstep(0.0, 0.20, d.y)) * clamp(uFogColor.w * 60.0, 0.0, 1.0);
-  c = mix(c, fogColorAt(d), f);
+  vec3 fogc = fogColorAt(d);
+  c = mix(c, fogc, f);
+  // distant mountains: three ridgelines painted on the sky (far = tall and hazy, near = low and dark)
+  float el = d.y / max(length(d.xz), 1e-4);
+  if (uMount.x > 0.0 && el < 0.30 * uMount.x) {
+    float az = atan(d.x, d.z);
+    vec3 lit = uSkyHorizon.rgb * uSkyZenith.w * 0.75 + uSunColor.rgb * 0.07;
+    for (int L = 0; L < 3; L++) {
+      float fl = float(L), k = 3.0 + fl * 2.0, ph = fl * 2.4 + 0.7;
+      // integer frequencies of |sin(n az / 2)| are seamless around the horizon
+      float ridge = 0.42 + 0.30 * abs(sin(az * k * 0.5 + ph)) + 0.20 * abs(sin(az * (k * 2.0 + 1.0) * 0.5 + ph * 2.0)) + 0.10 * abs(sin(az * (k * 5.0 + 2.0) * 0.5 + ph * 3.0));
+      vec3 rp = vec3(d.x, 0.0, d.z) / max(length(d.xz), 1e-4);
+      ridge += (vnoise(rp * (9.0 + fl * 6.0) + fl * 13.0) - 0.5) * 0.16 + (vnoise(rp * (31.0 + fl * 17.0) + fl * 29.0) - 0.5) * 0.07;
+      float top = ridge * (0.26 - fl * 0.045) * uMount.x;
+      float m = smoothstep(top, top - 0.003, el);
+      vec3 mc = uMountColor.rgb * lit * (1.0 - 0.10 * clamp(1.0 - el / max(top, 1e-3), 0.0, 1.0));
+      float haze = (0.70 - fl * 0.19) * clamp(uFogColor.w * 220.0, 0.25, 1.0);
+      c = mix(c, mix(mc, fogc, haze), m);
+    }
+  }
   if (uMisc.y > 0.5) c = grade(aces(c * uQuality.w), vUv, gl_FragCoord.xy);
   oColor = vec4(c, 1.0);
 }
@@ -948,7 +969,8 @@ void main() {
   float a;
   if (vUv.z < 0.5) { a = max(1.0 - dot(d, d), 0.0); a *= a; }
   else if (vUv.z < 1.5) { a = 1.0 - abs(d.y); a *= a * (1.0 - vUv.x); }
-  else { float r = length(d); a = smoothstep(1.0, 0.86, r) * smoothstep(0.55, 0.86, r); }
+  else if (vUv.z < 2.5) { float r = length(d); a = smoothstep(1.0, 0.86, r) * smoothstep(0.55, 0.86, r); }
+  else { float e = 1.0 - abs(d.y), t = 1.0 - vUv.x; a = (e * e * e * e * 0.92 + e * 0.05) * t * t; }
   vec3 c = vColor.rgb * (a * vColor.a) * (1.0 - fogAmount(vRel));
   if (uMisc.y > 0.5) c = c * uQuality.w / (1.0 + c * uQuality.w);
   oColor = vec4(c, 0.0);

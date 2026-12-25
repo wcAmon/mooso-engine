@@ -1,0 +1,16 @@
+{
+  "type": "model",
+  "color": "#a3241b", "material": "gloss", "rough": 0.5,
+  "parts": [
+    {"note": "鼓身：中間鼓起來的紅桶，鼓面朝前後", "shape": "lathe", "profile": [[0, -0.44], [0.5, -0.44], [0.58, -0.22], [0.61, 0], [0.58, 0.22], [0.5, 0.44], [0, 0.44]], "sides": 18,
+     "at": [0, 1.23, 0], "rot": [90, 0, 0], "mods": [{"weather": 0.35, "scale": 4}]},
+    {"note": "鼓面", "shape": "cylinder", "radius": 0.5, "height": 0.03, "sides": 18, "at": [0, 1.23, 0.43], "rot": [90, 0, 0], "color": "#e3d2a8", "material": "leather", "rough": 0.8,
+     "mods": [{"mirror": "z"}]},
+    {"note": "鼓釘：前後各一圈", "shape": "sphere", "radius": 0.028, "segments": 2, "at": [0, 1.765, 0.36], "color": "#d9b45a", "material": "gold",
+     "mods": [{"array": 16, "around": "z", "center": [0, 1.23, 0]}, {"mirror": "z"}]},
+    {"note": "鼓架：前後各一個交叉的木架，鼓坐在上面的 V 字裡", "shape": "box", "size": [0.1, 1.6, 0.1], "at": [0.6, 0, 0.3], "rot": [0, 0, 50], "color": "#6b4a2e", "material": "wood",
+     "mods": [{"bevel": 0.012}, {"mirror": "x"}, {"mirror": "z"}, {"weather": 0.5, "scale": 5}]},
+    {"note": "交叉點的橫樑", "shape": "box", "size": [0.09, 0.09, 0.78], "at": [0, 0.44, 0], "color": "#5d3f27", "material": "wood", "mods": [{"bevel": 0.01}]},
+    {"note": "腳邊的橫樑", "shape": "box", "size": [0.1, 0.08, 0.8], "at": [0.6, 0, 0], "color": "#5d3f27", "material": "wood", "mods": [{"bevel": 0.01}, {"mirror": "x"}]}
+  ]
+}

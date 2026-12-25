@@ -2,13 +2,15 @@
 """在無頭 Chrome 裡打開匯出的遊戲，確認它真的跑得起來。不需要額外套件（只要機器上有 Chrome／Chromium）。
 
     python3 tools/webtest.py http://localhost:8080/ [--seconds 10] [--out shot.png] [--size 1280x720]
-                             [--mobile] [--clients 2] [--no-bot] [--software] [--gpu "顯示卡名稱的一部分"] [--json]
+                             [--mobile] [--clients 2] [--no-bot [--start]] [--software] [--gpu "顯示卡名稱的一部分"] [--json]
     python3 tools/webtest.py --nomen '<get_space 給的 live_test_url>' [--seconds 60] [--out shot.png]
 
 --nomen：網址是 Nomen Land 的測試連結（私人連結，十分鐘有效，不要存檔也不要貼到別處）。會按「進入」、找到房間的框架、
          用真的滑鼠點「點一下開始」，再交給自動操作玩到分出勝負或 --seconds 秒到；回報多一行房間的狀況。
 
 預設會加上 ?bot=1（自動操作），跑 --seconds 秒之後回報：有沒有畫出來、每秒幾格、擊破數、OpenGL 錯誤、主控台的錯誤。
+--no-bot：不自動操作，停在標題畫面。再加 --start：停 --seconds 秒之後用真的滑鼠（--mobile 時用手指）按「開始」，
+          確認這一局是從頭開始的（滿血、時間從零）——標題畫面後面的場景是活的，不能讓玩家還沒開始就被打。
 --clients N：同時開 N 個瀏覽器連同一個網址（測多人）。--software：沒有顯示卡時用軟體繪圖（很慢，只能確認會動）。
 有問題時結束碼是 1。"""
 import argparse
@@ -28,7 +30,7 @@ PROBE = """(function () {
   var h = m.hud, s = m.stats;
   return { frames: m.frames, fps: Math.round(m.fps), tier: m.tier, scale: m.scale, renderer: m.renderer, error: m.error || null,
            glError: m.gl.getError(), width: m.canvas.width, height: m.canvas.height,
-           state: h ? h[8] | 0 : -1, kills: h ? h[1] | 0 : -1, hp: h ? Math.round(h[0] * 100) : -1, alive: h ? h[4] | 0 : -1,
+           state: h ? h[8] | 0 : -1, kills: h ? h[1] | 0 : -1, hp: h ? Math.round(h[0] * 100) : -1, alive: h ? h[4] | 0 : -1, time: h ? Math.round(h[9] * 10) / 10 : -1,
            entities: s ? s[3] | 0 : -1, triangles: s ? s[6] | 0 : -1, nodes: s ? s[9] | 0 : -1, pending: s ? s[10] | 0 : -1,
            camX: s ? Math.round(s[11] * 10) / 10 : 0, camZ: s ? Math.round(s[13] * 10) / 10 : 0,
            net: m.net ? m.net.stats : null, title: m.info && m.info.title };
@@ -158,10 +160,27 @@ def run(i, a, results):
                 # busy＝這一格從開始到遊戲的程式跑完花多久（遊戲自己的成本）；不看「離上一格多久」，因為無頭 Chrome 不等螢幕更新，間隔本來就不規則
                 pg.js("(function(){var n=0,worst=0,slow=0,sum=0,last=0,gapWorst=0,gapSlow=0;function f(t){var busy=performance.now()-t,gap=t-last;last=t;if(n>2){if(busy>worst)worst=busy;sum+=busy;if(busy>16.7)slow++;if(gap>gapWorst)gapWorst=gap;if(gap>34)gapSlow++;}n++;window.__ft={frames:n,worst:worst,slow:slow,avg:sum/Math.max(1,n-2),gapWorst:gapWorst,gapSlow:gapSlow};requestAnimationFrame(f);}requestAnimationFrame(f);})(); 1")
             time.sleep(a.seconds)
+            if a.start:
+                before = pg.js(PROBE) or {}
+                btn = [b for b in pg.js(FRAME_PROBE)["buttons"] if "開始" in b["text"]]
+                if btn:
+                    if a.mobile:
+                        pg.touch("Start", (1, btn[0]["x"], btn[0]["y"]))
+                        time.sleep(0.05)
+                        pg.touch("End")
+                    else:
+                        pg.mouse(btn[0]["x"], btn[0]["y"], "left")
+                    time.sleep(1.0)
+                after = pg.js(PROBE) or {}
+                r["start"] = {"shown": bool(btn), "started": not pg.js(FRAME_PROBE)["covered"], "hpTitle": before.get("hp"), "timeTitle": before.get("time"),
+                              "hp": after.get("hp"), "time": after.get("time")}
             r.update(pg.js(PROBE) or {})
             if a.fly:
                 r["fly"] = pg.js("(function(){var s=__mooso.stats;return {speed:%g,dist:s[16],holes:s[17],maxPending:s[18],ft:window.__ft||null};})()" % a.fly)
             r["ok"] = bool(r.get("frames", 0) > 10 and not r.get("error") and not r.get("glError"))
+            if a.start:
+                st = r["start"]
+                r["ok"] = r["ok"] and st["shown"] and st["started"] and st["hp"] == 100 and 0 <= st["time"] < 3
         elif not ready:
             r["loadError"] = r["loadError"] or "等了 %d 秒頁面還沒開始畫" % a.timeout
         if a.out:
@@ -195,6 +214,7 @@ def main():
     ap.add_argument("--mobile", action="store_true")
     ap.add_argument("--clients", type=int, default=1)
     ap.add_argument("--no-bot", action="store_true")
+    ap.add_argument("--start", action="store_true", help="和 --no-bot 一起用：在標題畫面停 --seconds 秒之後按「開始」，確認是全新的一局")
     ap.add_argument("--fly", type=float, default=0, help="飛越測試：鏡頭用每秒幾公尺直線飛過世界，量串流會不會破洞、會不會卡")
     ap.add_argument("--software", action="store_true")
     ap.add_argument("--vsync", action="store_true", help="照螢幕更新頻率畫（60 格），不衝最高 fps；--fly 會自動開")
@@ -217,8 +237,13 @@ def main():
         print(json.dumps({"ok": ok, "clients": results}, ensure_ascii=False, indent=1))
     else:
         for r in results:
+            if r.get("start"):
+                st = r["start"]
+                print("    標題畫面停了 %g 秒（血 %s%%、時間 %s 秒）→ 按「開始」：%s，血 %s%%、時間 %s 秒%s" % (
+                    a.seconds, st["hpTitle"], st["timeTitle"], "有開始" if st["started"] else "開始鈕沒出現" if not st["shown"] else "按了沒開始", st["hp"], st["time"],
+                    "" if st["hp"] == 100 and st["time"] is not None and 0 <= st["time"] < 3 else "　← 不是全新的一局"))
             if not r["ok"]:
-                print("第 %d 個瀏覽器：失敗　%s" % (r["client"] + 1, r.get("loadError") or r.get("error") or ("OpenGL 錯誤 %s" % r.get("glError"))))
+                print("第 %d 個瀏覽器：失敗　%s" % (r["client"] + 1, r.get("loadError") or r.get("error") or ("OpenGL 錯誤 %s" % r.get("glError")) if not r.get("start") or r.get("loadError") or r.get("error") or r.get("glError") else "按「開始」之後不是全新的一局"))
             else:
                 state = {0: "進行中", 1: "勝利", 2: "失敗", 3: "載入中"}.get(r["state"], "?")
                 print("第 %d 個瀏覽器：正常　%d fps（%dx%d，畫質 %d）　%s　擊破 %d　血 %d%%　角色 %d　三角形 %d　世界節點 %d　位置 (%.0f, %.0f)" % (

@@ -89,7 +89,8 @@ gait：`speed`（每秒幾個身高）、`cadence`（每秒幾步）、`directio
 - 腳：`legL.x/.y/.z`（腳踝相對站姿的位置）、`legL.yaw` `legL.pitch` `legL.knee`；`legR.*` 同
 - 手：`armL.az` `armL.el`（手相對肩膀的方向）、`armL.reach`（伸出 0–1）、`armL.elbow` `armL.roll`；`armR.*` 同
 - 武器：`weapon`（0 不管、1 刀身指向、2 槍口指向）、`wAz` `wEl` `wRoll`；左手的 `weapon2` `w2Az` `w2El` `w2Roll`
-- `offhand`（1＝左手也握在右手武器上、-1＝右手握左手武器，拉弓）、`offDist`、`cape`（披風掀起）
+- `offhand`（1＝左手也握在右手武器上、-1＝右手握左手武器，拉弓）、`offDist`、
+  `cape`（披風被風掀起幾度，從鉛直線算起；實際畫出來的角度引擎會再調整，不讓披風穿進身體，見 `docs/character.md`）
 
 內建姿勢：stand ready sword spear greatsword dual bow bow_draw shield guard rifle rifle_aim pistol pistol_aim crouch down。
 

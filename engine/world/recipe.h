@@ -41,7 +41,11 @@ std::string base64(const u8* data, size_t n);
 bool unbase64(const std::string& s, std::vector<u8>& out);
 
 // variants：同一條規則有幾種長相（道具表裡連續的幾項，種子不同），每一棵照自己的雜湊挑一種。spacing：兩個之間至少隔多遠（相對於平均間距）
-struct ScatterRule { u16 prop = 0; u8 cls = 0, variants = 1; f32 density = 0.001f, scaleMin = 0.8f, scaleMax = 1.25f, slopeMax = 0.6f, clump = 0, hMin = -1e9f, hMax = 1e9f, spacing = 0.57f; };
+struct ScatterRule {
+    u16 prop = 0; u8 cls = 0, variants = 1;
+    f32 density = 0.001f, scaleMin = 0.8f, scaleMax = 1.25f, slopeMax = 0.6f, clump = 0, hMin = -1e9f, hMax = 1e9f, spacing = 0.57f;
+    bool onFlat = false;        // 整平的地方（flatten、營地、戰場）也長：給草、碎石這種不擋路的東西用；室內照樣不長
+};
 struct Zone {
     std::string name;
     Env env;

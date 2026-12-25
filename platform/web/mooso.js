@@ -462,15 +462,26 @@
   // ------------------------------------------------------------------ 介面（DOM）
   function makeHud(root, info) {
     var font = 'system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+    var serif = '"Noto Serif TC","Noto Serif CJK TC","Source Han Serif TC","Songti TC","PMingLiU",Georgia,"Times New Roman",serif';      // 數字與招式名：襯線體，有就用，沒有就退回系統的
+    var calm = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var layer = el('div', 'position:absolute;inset:0;pointer-events:none;color:#fff;font:14px ' + font + ';text-shadow:0 1px 3px rgba(0,0,0,.85);z-index:2;overflow:hidden');
     root.appendChild(layer);
     var flash = el('div', 'position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center,rgba(160,0,0,0) 45%,rgba(190,10,10,.75) 100%)');
     var hpBox = el('div', 'position:absolute;left:18px;bottom:20px;width:min(42vw,240px);height:14px;border:1px solid rgba(255,255,255,.6);background:rgba(0,0,0,.45);border-radius:3px;overflow:hidden');
     var hpBar = el('div', 'height:100%;width:100%;background:linear-gradient(#7fe07a,#2f9e3a);transform-origin:0 50%');
     hpBox.appendChild(hpBar);
-    var obj = el('div', 'position:absolute;left:18px;top:14px;font-size:16px;font-weight:600;letter-spacing:.04em');
+    var obj = el('div', 'position:absolute;left:18px;top:10px;font-size:15px;font-weight:600;letter-spacing:.08em;white-space:nowrap');
+    obj.appendChild(el('span', 'font:900 clamp(26px,5.2vw,38px) ' + serif + ';font-variant-numeric:tabular-nums;color:#fff3d6;margin-right:8px;vertical-align:-3px'));
+    obj.appendChild(el('span', 'opacity:.92'));
     var timer = el('div', 'position:absolute;left:50%;top:12px;transform:translateX(-50%);font-size:20px;font-weight:700;font-variant-numeric:tabular-nums');
-    var combo = el('div', 'position:absolute;right:22px;top:34%;text-align:right;font-size:30px;font-weight:800;font-style:italic;opacity:0;transition:opacity .25s');
+    var combo = el('div', 'position:absolute;right:24px;top:29%;text-align:right;white-space:nowrap;opacity:0;transition:opacity .25s;color:#f6dc9a;text-shadow:0 2px 0 rgba(70,24,0,.6),0 0 14px rgba(0,0,0,.65)');
+    combo.appendChild(el('span', 'display:inline-block;transform-origin:100% 80%;font:italic 900 clamp(42px,9vw,72px) ' + serif + ';line-height:1;font-variant-numeric:tabular-nums'));
+    combo.appendChild(el('span', 'font:700 clamp(15px,3vw,20px) ' + serif + ';margin-left:7px;letter-spacing:.14em')).textContent = '連擊';
+    // 正在出的招式：下方中間，「C3　震地破防」，底下一排是按出這一招的順序（L 輕、R 重）
+    var move = el('div', 'position:absolute;left:50%;bottom:15%;transform:translateX(-50%);white-space:nowrap;text-align:center;opacity:0;transition:opacity .22s');
+    move.appendChild(el('span', 'display:inline-block;font:700 14px ' + font + ';padding:2px 8px;margin-right:10px;border-radius:3px;background:#b3261e;color:#fff;vertical-align:5px;text-shadow:none'));
+    move.appendChild(el('span', 'font:900 clamp(22px,4.6vw,32px) ' + serif + ';letter-spacing:.14em;color:#fff3d6;text-shadow:0 2px 0 rgba(70,24,0,.6),0 0 12px rgba(0,0,0,.7)'));
+    var moveKeys = move.appendChild(el('div', 'margin-top:7px;line-height:0'));
     var ammo = el('div', 'position:absolute;right:22px;bottom:22px;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;display:none');
     var cross = el('div', 'position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;display:none');
     cross.innerHTML = '<div style="position:absolute;left:10px;top:0;width:2px;height:7px;background:#fff;opacity:.85"></div><div style="position:absolute;left:10px;bottom:0;width:2px;height:7px;background:#fff;opacity:.85"></div>' +
@@ -480,11 +491,11 @@
       '<div style="position:absolute;top:12px;left:0;height:2px;width:8px;background:#ffd24a"></div><div style="position:absolute;top:12px;right:0;height:2px;width:8px;background:#ffd24a"></div>';
     var banner = el('div', 'position:absolute;left:50%;top:22%;transform:translateX(-50%);font-size:28px;font-weight:800;letter-spacing:.2em;opacity:0;transition:opacity .4s');
     var debug = el('div', 'position:absolute;left:18px;top:44px;font:11px ui-monospace,monospace;opacity:.8;white-space:pre;display:none');
-    [flash, hpBox, obj, timer, combo, ammo, cross, hit, banner, debug].forEach(function (e) { layer.appendChild(e); });
+    [flash, hpBox, obj, timer, combo, move, ammo, cross, hit, banner, debug].forEach(function (e) { layer.appendChild(e); });
 
     // 蓋在最上面的畫面：載入、開始、暫停、結算
     var cover = el('div', 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(6,8,12,.72);color:#fff;font:15px ' + font + ';text-align:center;z-index:5;padding:24px;box-sizing:border-box');
-    var cTitle = el('div', 'font-size:30px;font-weight:800;letter-spacing:.12em');
+    var cTitle = el('div', 'font:900 clamp(30px,6.4vw,52px) ' + serif + ';letter-spacing:.16em;text-shadow:0 3px 0 rgba(0,0,0,.45)');
     var cText = el('div', 'max-width:560px;line-height:1.75;opacity:.9;white-space:pre-line');
     var cBarBox = el('div', 'width:min(70vw,320px);height:6px;background:rgba(255,255,255,.18);border-radius:3px;overflow:hidden');
     var cBar = el('div', 'height:100%;width:0;background:#e9c46a;transition:width .15s');
@@ -497,7 +508,7 @@
     layer.appendChild(moves); layer.appendChild(heroTag);
     var onHeroTag = null; heroTag.addEventListener('click', function (e) { e.stopPropagation(); if (onHeroTag) onHeroTag(); });
     root.appendChild(cover);
-    var prev = {}, bannerT = 0, comboT = 0, onButton = null;
+    var prev = {}, bannerT = 0, comboT = 0, moveT = 0, onButton = null;
     cBtn.addEventListener('click', function (e) { e.stopPropagation(); if (onButton) onButton(); });
     cover.addEventListener('click', function (e) { if (cPick.contains(e.target)) return; if (onButton && cBtn.style.display !== 'none') onButton(); });
     function set(e, k, v) { if (prev[k] !== v) { prev[k] = v; e.textContent = v; } }
@@ -530,19 +541,52 @@
       covered: function () { return cover.style.display !== 'none'; },
       setText: function (t) { cText.textContent = t || ''; },
       banner: function (text) { banner.textContent = text; banner.style.opacity = 1; bannerT = 2.2; },
-      setInfo: function (i) { info = i; cross.style.display = i.shooter ? 'block' : 'none'; ammo.style.display = i.shooter ? 'block' : 'none'; },
+      // 招式名：tag＝「C3」這種標籤，title＝招式的名字；hold＝還在出招（出完再留一下才淡掉）
+      move: function (tag, title, hold, keys) {
+        if (title) {
+          set(move.firstChild, 'mvTag', tag || ''); move.firstChild.style.display = tag ? 'inline-block' : 'none'; set(move.children[1], 'mvTitle', title);
+          keys = keys || '';
+          if (prev.mvKeys !== keys) {
+            prev.mvKeys = keys;
+            while (moveKeys.firstChild) moveKeys.removeChild(moveKeys.firstChild);
+            for (var i = 0; i < keys.length; i++) {
+              var heavy = keys.charAt(i) === 'R';
+              moveKeys.appendChild(el('span', 'display:inline-block;width:17px;height:17px;margin:0 2px;border-radius:50%;font:700 11px/17px ' + font + ';box-shadow:0 1px 3px rgba(0,0,0,.55);' +
+                (heavy ? 'background:#b3261e;color:#fff' : 'background:#f3e7c9;color:#3a2a14'))).textContent = keys.charAt(i);
+            }
+          }
+          move.style.opacity = 1; moveT = 0.7;
+        }
+        else if (hold) moveT = 0.7;
+      },
+      setInfo: function (i) {
+        info = i; cross.style.display = i.shooter ? 'block' : 'none'; ammo.style.display = i.shooter ? 'block' : 'none';
+        if (i.shooter) {          // 射擊遊戲的連擊數不搶戲：白色小字（金色大字是給近戰用的）
+          combo.style.cssText += ';color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.7);top:34%;right:22px';
+          combo.firstChild.style.font = combo.lastChild.style.font = 'italic 800 30px ' + font; combo.lastChild.style.letterSpacing = '0';
+        }
+      },
       showDebug: function (on) { debug.style.display = on ? 'block' : 'none'; },
       // 觸控模式：右下角是按鈕，彈藥數改放到左下角血條上面
-      setTouch: function (on) { heroTag.style.bottom = on ? '64px' : '40px'; ammo.style.right = on ? 'auto' : '22px'; ammo.style.left = on ? '18px' : 'auto'; ammo.style.bottom = on ? '42px' : '22px'; },
+      setTouch: function (on) { move.style.bottom = on ? '27%' : '15%'; heroTag.style.bottom = on ? '64px' : '40px'; ammo.style.right = on ? 'auto' : '22px'; ammo.style.left = on ? '18px' : 'auto'; ammo.style.bottom = on ? '42px' : '22px'; },
       update: function (h, dt, dbgText) {
         var hp = clamp(h[HUD.hp], 0, 1), k = Math.round(hp * 200);
         if (prev.hp !== k) { prev.hp = k; hpBar.style.transform = 'scaleX(' + hp.toFixed(3) + ')'; hpBar.style.background = hp < 0.3 ? 'linear-gradient(#ff8a6a,#c0392b)' : 'linear-gradient(#7fe07a,#2f9e3a)'; }
         var o = h[HUD.objective] | 0, kills = h[HUD.kills] | 0, goal = h[HUD.goal] | 0, alive = h[HUD.alive] | 0;
-        set(obj, 'obj', o === 3 ? '擊破 ' + kills : o === 1 ? '撐到時間結束　擊破 ' + kills : o === 2 ? '清除所有敵人　剩 ' + alive : '擊破 ' + kills + ' / ' + goal);
+        set(obj.firstChild, 'objN', String(o === 2 ? alive : kills));
+        set(obj.lastChild, 'objL', o === 3 ? '擊破' : o === 1 ? '擊破　撐到時間結束' : o === 2 ? '個敵人還在' : '/ ' + goal + '　擊破');
         var tl = h[HUD.timeLimit];
         set(timer, 'timer', tl > 0 ? fmtTime(tl - h[HUD.time]) : '');
         var c = h[HUD.combo] | 0;
-        if (c >= 3) { set(combo, 'combo', c + ' 連擊'); combo.style.opacity = 1; comboT = 0.3; } else if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo.style.opacity = 0; }
+        if (c >= 3) {
+          if (prev.combo !== c) {
+            var cn = combo.firstChild, up = c > (prev.combo | 0);
+            prev.combo = c; cn.textContent = c;
+            if (up && !calm) { cn.style.transition = 'none'; cn.style.transform = 'scale(1.32)'; void cn.offsetWidth; cn.style.transition = 'transform .2s ease-out'; cn.style.transform = 'scale(1)'; }      // 數字跳一下
+          }
+          combo.style.opacity = 1; comboT = 0.3;
+        } else if (comboT > 0) { comboT -= dt; if (comboT <= 0) { combo.style.opacity = 0; prev.combo = 0; } }
+        if (moveT > 0) { moveT -= dt; if (moveT <= 0) move.style.opacity = 0; }
         if (info && info.shooter) {
           set(ammo, 'ammo', h[HUD.reloading] > 0.5 ? '換彈中…' : (h[HUD.ammo] | 0) + ' / ' + (h[HUD.mag] | 0));
           var a = clamp(h[HUD.aim], 0, 1), sc = (1 - a * 0.45).toFixed(2);
@@ -713,10 +757,15 @@
         var keys = new Array(i + 1).join('輕 ') + '重', id = c, guard = 0;
         while (id && mv[id] && guard++ < 6) { lines.push(keys + '　' + (mv[id].title || id) + (mv[id].note ? '：' + mv[id].note : '')); keys = keys.replace(/[輕重 ]/g, '　').slice(0, -1) + '＋重'; id = mv[id].next; }
       });
-      return { name: name, label: a.label || name, role: a.role || '', tip: a.tip || '', color: a.trail || '#fff', moves: lines.join('\n') };
+      var tags = {};
+      (a.heavy || []).forEach(function (c, i) {          // 第 i 招重攻擊＝先按 i 下輕攻擊再按重；next 接下去的每一段再多按一下重
+        var id = c, guard = 0, keys = new Array(i + 1).join('L') + 'R';
+        while (id && mv[id] && guard++ < 6) { if (mv[id].title && !tags[id]) tags[id] = { tag: 'C' + (i + 1), title: mv[id].title, keys: keys }; keys += 'R'; id = mv[id].next; }
+      });
+      return { name: name, label: a.label || name, role: a.role || '', tip: a.tip || '', color: a.trail || '#fff', moves: lines.join('\n'), tags: tags };
     });
     if (!heroes.some(function (hh) { return hh.role || hh.moves; }) || heroes.every(function (hh) { return !hh.role; }) && heroes.length < 2) heroes = [];      // 沒有寫 label／role 的遊戲包照舊
-    var heroK = info.hero | 0;
+    var heroK = info.hero | 0, lastMove = '';
     function movesText() { var hh = heroes[heroK]; return hh ? hh.label + '　' + hh.role + '\n' + hh.moves + '\n\n' + (touchDevice ? '' : 'Tab 收起　') + (heroes.length > 1 ? '數字鍵 1–' + heroes.length + ' 換人' : '') : ''; }
     function setHero(k) {
       if (!(k >= 0 && k < heroes.length)) return;
@@ -748,6 +797,8 @@
     function pause() { if (!begun || ended) return; paused = true; input.setActive(false); hud.cover('暫停', hint(), null, '繼續', function () { input.lock(); if (touchDevice || !canvas.requestPointerLock) resume(); }); if (!remote) hud.picker(heroes, heroK, setHero); }
     function resume() { paused = false; input.setActive(true); hud.uncover(); audio.resume(); canvas.focus(); }
     function begin() {
+      // 標題畫面後面的場景是活的（敵人會走過來打人、時間在跑），按下開始才從頭算一局：滿血、時間歸零
+      if (!remote && !begun) X.mooso_set(2, 0);
       begun = true; paused = false; ended = false;
       audio.resume(); hud.uncover(); input.setActive(true); input.showTouch(touchDevice); hud.setTouch(touchDevice);
       if (!touchDevice) input.lock();
@@ -806,6 +857,11 @@
       var mem = X.memory.buffer;
       var h = new Float32Array(mem, X.mooso_hud(), 18), st = new Float32Array(mem, X.mooso_stats(), 19);
       api.hud = h; api.stats = st; api.frames++;
+      if (X.mooso_move && heroes.length) {          // 正在出的招式：有名字的重攻擊才顯示
+        var mp = X.mooso_move(), mn = mp && new Uint8Array(mem, mp, 1)[0] ? cstr(mp) : '';
+        if (mn !== lastMove) { lastMove = mn; var tg = mn && heroes[heroK] && heroes[heroK].tags[mn]; if (tg) hud.move(tg.tag, tg.title, false, tg.keys); }
+        else if (mn && heroes[heroK] && heroes[heroK].tags[mn]) hud.move('', '', true);
+      }
       var sp = X.mooso_sfx();
       if (sp) { var sf = new Float32Array(mem, sp, 1), n = sf[0] | 0; if (n) { sf = new Float32Array(mem, sp, 1 + n * 5); for (var i = 0; i < n; i++) { var o = 1 + i * 5, ty = sf[o] | 0; audio.play(ty, sf[o + 1], sf[o + 2], sf[o + 3], sf[o + 4], st[STAT.camYaw]); if (ty === 13) hud.banner('第 ' + ((h[HUD.wave] | 0) + 1) + ' 波'); } } }
       if (netApi) netApi.tick(dt);

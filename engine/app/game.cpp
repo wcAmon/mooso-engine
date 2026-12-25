@@ -56,7 +56,7 @@ f32 Game::loadStep(std::string* err) {
     }
     if (g) g->tracer = &world;
     restart();
-    camYaw = def.spawnYaw;
+    camYaw = def.spawnYaw; camPitch = def.camPitch0;
     loadPack_ = Json();
     ready = true;
     return 1;
@@ -71,6 +71,7 @@ void Game::restart() {
     views.clear(); sparks.clear(); tracers.clear(); flashes.clear();
     prev = Snapshot(); cur = Snapshot(); acc = 0; started = false; hud = Hud(); hud.state = 3;
     camX = def.spawnX; camZ = def.spawnZ + 8; camY = world.height(def.spawnX, def.spawnZ) + 3;
+    camSnap = true; rushBlend = 0; hudMove.clear();
 }
 void Game::setHero(int k) {
     if (k < 0 || k >= (int)def.heroes.size() || def.heroes[k] == def.playerArch) return;
@@ -206,12 +207,33 @@ void Game::updateCamera(f32 dt, const PadState& pad, const EntSnap* me, f32 alph
     aimBlend += ((aiming ? 1.0f : 0.0f) - aimBlend) * mmin(1.0f, 12 * dt);
     Vec3 f(msin(camYaw) * mcos(camPitch), msin(camPitch), -mcos(camYaw) * mcos(camPitch)), right(mcos(camYaw), 0, msin(camYaw));
     f64 tx = px, tz = pz; f32 ty = py + h * def.camHeight;
-    cam.fovY = def.camFov * DEG * (1 - 0.28f * aimBlend);
+    const bool third = def.camMode == "third", tall = third && viewAspect < 0.8f;      // 直式螢幕：左右看得到的太窄，視角放寬、鏡頭退後一點
+    f32 fov = def.camFov;
+    if (tall) fov = mmax(fov, 60.0f);
+    rushBlend += (((me && (me->flags & 8)) ? 1.0f : 0.0f) - rushBlend) * mmin(1.0f, 4 * dt);
+    if (third) fov += def.camRushFov * rushBlend;                                       // 衝刺時視野稍微拉開
+    cam.fovY = fov * DEG * (1 - 0.28f * aimBlend);
     cam.rot = qy(-camYaw) * qx(camPitch);
+    if (third && def.camFollow > 0) {
+        // 動作遊戲的鏡頭：看的那一點慢慢追上玩家（衝出去、被打飛時有速度感），跳起來只跟一半（跳得高才看得出來）
+        if (me && (me->flags & 16)) camGroundY += (py - camGroundY) * mmin(1.0f, 10 * dt);
+        if (me && def.camLead > 0) { tx += msin(me->yaw) * def.camLead; tz -= mcos(me->yaw) * def.camLead; }
+        f64 dx = tx - camTX, dz = tz - camTZ;
+        if (camSnap || !me || dx * dx + dz * dz > 12.0 * 12.0) { camTX = tx; camTZ = tz; camGroundY = py; camTY = ty; camSnap = !me; }   // 開場、重生、被傳送：直接跳過去
+        else {
+            ty = camGroundY + (py - camGroundY) * 0.45f + h * def.camHeight;
+            const f32 k = 1 - mexp(-dt * def.camFollow);
+            camTX += dx * k; camTZ += dz * k; camTY += (ty - camTY) * k;
+            f64 ex = px - camTX, ez = pz - camTZ, e = msqrt((f32)(ex * ex + ez * ez));
+            const f64 lim = 1.8 + def.camLead;                                          // 玩家不能離開畫面太遠
+            if (e > lim) { camTX = px - ex / e * lim; camTZ = pz - ez / e * lim; }
+        }
+        tx = camTX; tz = camTZ; ty = camTY;
+    }
     if (def.camMode == "first") {
         camX = tx + f.x * 0.1; camZ = tz + f.z * 0.1; camY = py + h * 0.93f;
     } else {
-        f32 dist = def.camDist * (1 - 0.35f * aimBlend), side = def.camSide * (1 - 0.2f * aimBlend);
+        f32 dist = def.camDist * (1 - 0.35f * aimBlend) * (tall ? 1.12f : 1.0f), side = def.camSide * (1 - 0.2f * aimBlend);
         tx += right.x * side; tz += right.z * side;
         Vec3 back = f * -1.0f;
         RayHit rh;
@@ -236,6 +258,14 @@ void Game::drawEntities(f32 dt, f32 alpha, f32 aspect) {
     for (auto& kv : views) kv.second.seen = false;
     stats.ents = (int)cur.ents.size(); stats.drawn = 0;
     f64 t0 = nowMs();
+    // 第三人稱：擋在鏡頭和玩家之間的角色淡掉（離鏡頭太近的，或剛好站在鏡頭看向玩家那條線上的）
+    const EntSnap* hero = def.camMode == "third" ? findEnt(cur, cur.playerId) : nullptr;
+    Vec3 heroDir(0); f32 heroDist = 0;
+    if (hero) {
+        Vec3 hp((f32)(hero->x - world.origin[0]) - cam.pos.x, 0, (f32)(hero->z - world.origin[2]) - cam.pos.z);
+        heroDist = len(hp);
+        if (heroDist > 0.5f) heroDir = hp * (1 / heroDist); else hero = nullptr;
+    }
     for (auto& e : cur.ents) {
         View& v = views[e.id];
         const GameDef::Arch& va = def.arch[e.arch];
@@ -254,6 +284,14 @@ void Game::drawEntities(f32 dt, f32 alpha, f32 aspect) {
         f32 d = len(pos - cam.pos);
         bool me = e.id == cur.playerId;
         bool vis = me || fr.sphere(pos + Vec3(0, ch.sk.height * 0.5f, 0), ch.sk.height * 0.9f + va.weaponReach);
+        {
+            bool block = false;
+            if (hero && !me && e.state != S_DEAD) {
+                const f32 rx = pos.x - cam.pos.x, rz = pos.z - cam.pos.z, along = rx * heroDir.x + rz * heroDir.z, side = mabs(rx * heroDir.z - rz * heroDir.x);
+                block = along > -1.0f && ((along < 2.6f && side < 3.0f) || (along < heroDist - 0.5f && side < 0.75f)) && y - hero->y < 1.2f;
+            }
+            v.see += ((block ? 0.22f : 1.0f) - v.see) * mmin(1.0f, dt * (block ? 14.0f : 7.0f));
+        }
         // 動作
         const Clip* clip = e.clip < ms.clips.size() ? &ms.clips[e.clip] : nullptr;
         if (clip && (v.clipSeq != e.clipSeq || v.anim.clip != clip)) { v.anim.play(clip, v.fresh ? 0.0f : 0.12f, e.clipT); v.clipSeq = e.clipSeq; }
@@ -282,7 +320,7 @@ void Game::drawEntities(f32 dt, f32 alpha, f32 aspect) {
             if (va.trailOn && va.weaponReach > 0.2f && d < 60) {
                 Xf pb = poseBone(ch.sk, pose, B_PROP_R);
                 Mat4 xf = mtranslate(pos) * mry(-yaw);
-                Vec3 a = xf.pt(pb.p + rot(pb.q, Vec3(0, va.weaponReach * 0.25f, 0))), b = xf.pt(pb.p + rot(pb.q, Vec3(0, va.weaponReach, 0)));
+                Vec3 a = xf.pt(pb.p + rot(pb.q, Vec3(0, va.weaponReach, 0))), b = xf.pt(pb.p + rot(pb.q, Vec3(0, va.weaponReach * 0.55f, 0)));      // a：刀尖（最亮），b：往握把那一側（淡掉）
                 for (int i = mmin(v.trailN, 9); i > 0; i--) { v.trailA[i] = v.trailA[i - 1]; v.trailB[i] = v.trailB[i - 1]; }
                 v.trailA[0] = a; v.trailB[0] = b; v.trailN = e.state == S_ATTACK ? mmin(v.trailN + 1, 10) : 0;
             }
@@ -291,12 +329,29 @@ void Game::drawEntities(f32 dt, f32 alpha, f32 aspect) {
         Inst in;
         in.xf = m34(mtranslate(pos) * mry(-yaw));
         in.pose = gfx->addPose(v.skin, B_COUNT);
-        in.flash = e.flash * 0.45f; in.seed = (e.id & 255) / 255.0f;
-        in.tint[3] = v.fade * (1 - msmooth(2.2f, 3.1f, v.dead));
+        // 挨打閃一下白光。射擊遊戲要一眼看出打中了；近戰一刀掃到好幾個人，太亮會整片發白。玩家自己的再淡一點
+        in.flash = e.flash * (me ? 0.2f : def.sim.arch[def.playerArch].shooter ? 0.45f : 0.3f); in.seed = (e.id & 255) / 255.0f;
+        in.tint[3] = v.fade * v.see * (1 - msmooth(2.2f, 3.1f, v.dead));
         if (def.camMode == "first" && me) continue;         // 第一人稱不畫自己的身體
         gfx->draw(me || d < lodNear ? charMesh[va.character] : d < lodFar ? charLod[va.character] : charFar[va.character], in);
         stats.drawn++;
-        if (v.trailN >= 3 && e.state == S_ATTACK) gfx->fxRibbon(v.trailA, v.trailB, v.trailN, va.trail * 3.0f, 0.75f);
+        if (v.trailN >= 3 && e.state == S_ATTACK) {
+            // 每格只記一個位置，直接連起來是一折一折的：用 Catmull-Rom 補成弧線。揮得快才亮，蓄力、收招時幾乎看不到
+            const f32 tipSpeed = len(v.trailA[0] - v.trailA[1]) / mmax(dt, 1e-3f), power = msmooth(3.0f, 12.0f, tipSpeed);
+            if (power > 0.02f) {
+                Vec3 ta[28], tb[28]; int n = 0;
+                auto cr = [](const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3, f32 t) {
+                    const f32 t2 = t * t, t3 = t2 * t;
+                    return (p1 * 2.0f + (p2 - p0) * t + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2 + (p1 * 3.0f - p0 - p2 * 3.0f + p3) * t3) * 0.5f;
+                };
+                for (int i = 0; i + 1 < v.trailN; i++) {
+                    const int i0 = mmax(i - 1, 0), i3 = mmin(i + 2, v.trailN - 1);
+                    for (int s = 0; s < 3; s++) { const f32 t = s / 3.0f; ta[n] = cr(v.trailA[i0], v.trailA[i], v.trailA[i + 1], v.trailA[i3], t); tb[n] = cr(v.trailB[i0], v.trailB[i], v.trailB[i + 1], v.trailB[i3], t); n++; }
+                }
+                ta[n] = v.trailA[v.trailN - 1]; tb[n] = v.trailB[v.trailN - 1]; n++;
+                gfx->fxRibbon(ta, tb, n, va.trail * 1.5f, 0.7f * power, 3);
+            }
+        }
     }
     for (auto it = views.begin(); it != views.end();) { if (!it->second.seen) it = views.erase(it); else ++it; }
     stats.animMs = (f32)(nowMs() - t0);
@@ -426,7 +481,13 @@ void Game::frame(f32 dt, const PadState& padIn, int w, int h, GLuint target) {
         alpha = (f32)(acc / simDt);
     } else { acc += dt; alpha = mmin((f32)(acc / simDt), 1.0f); }
     const EntSnap* me = findEnt(cur, cur.playerId);
+    viewAspect = aspect;
     updateCamera(dt, pad, me, alpha);
+    hudMove.clear();
+    if (me && me->state == S_ATTACK) {           // 招式的名字是「原型:招式」，同一個原型裡動作編號對得上的那一招
+        const std::string pre = def.sim.arch[me->arch].name + ":";
+        for (auto& mv : def.sim.moves) if (mv.clip == (int)me->clip && mv.name.compare(0, pre.size(), pre) == 0) { hudMove = mv.name.substr(pre.size()); break; }
+    }
     if (flySpeed > 0) {
         // 鏡頭自己有一個位置（updateCamera 每格都會把鏡頭拉回玩家身邊，所以不能直接累加在 camX 上）
         if (!flyOn) { flyOn = true; flyX = def.spawnX; flyZ = def.spawnZ; flyY = world.height(flyX, flyZ) + flyAbove; flyDist = 0; flyHoles = 0; flyMaxPending = 0; }

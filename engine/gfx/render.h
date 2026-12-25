@@ -21,6 +21,8 @@ struct Env {
     Vec2 wind{0.8f, 0.6f};
     f32 windStrength = 0.06f, windSpeed = 1;
     f32 exposure = 1.0f, autoKey = 0, saturation = 1.06f, contrast = 1.05f, vignette = 0.22f, bloom = 0.05f, shafts = 1.0f, sharpen = 0.15f, gi = 1.0f;
+    Vec3 mountainColor{0.19f, 0.17f, 0.15f};     // 遠山（畫在天空上的三層稜線）的顏色
+    f32 mountains = 0;                           // 遠山的高度：0＝沒有，1＝最高的稜線大約在地平線上 15 度
 };
 Env envLerp(const Env& a, const Env& b, f32 t);
 
@@ -90,7 +92,8 @@ struct Gfx {
     void fxSprite(Vec3 p, f32 size, Vec3 color, f32 alpha = 1, int shape = 0);      // shape：0 圓光點、2 圓環
     void fxGround(Vec3 p, f32 size, Vec3 color, f32 alpha = 1, int shape = 2);      // 平貼地面的光圈（範圍爆發）
     void fxBeam(Vec3 a, Vec3 b, f32 width, Vec3 color, f32 alpha = 1);              // 朝向鏡頭的光束（子彈軌跡）
-    void fxRibbon(const Vec3* a, const Vec3* b, int n, Vec3 color, f32 alpha = 1);  // 光帶（武器軌跡），a[i]–b[i] 是第 i 節的兩端，i=0 最新
+    // 光帶，a[i]–b[i] 是第 i 節的兩端（a 那一側最亮），i=0 最新。kind 1：劍氣（寬的亮帶）；3：武器揮過的軌跡（只有邊緣一道亮線，後面很快淡掉）
+    void fxRibbon(const Vec3* a, const Vec3* b, int n, Vec3 color, f32 alpha = 1, int kind = 1);
     void end(GLuint target = 0);
     void giInvalidate();       // 場景大改（區塊載入、門開關）後呼叫，探針會重新打線
     // 量每個階段花多久（會在階段之間等顯示卡做完，只在量測時打開）

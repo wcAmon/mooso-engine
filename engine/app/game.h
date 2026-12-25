@@ -45,6 +45,8 @@ struct GameDef {
     int playerArch = 0;
     std::string camMode = "third";
     f32 camDist = 6.5f, camHeight = 1.0f, camFov = 60, camSide = 0;
+    // 動作遊戲的鏡頭：一開始往下看幾度（弧度，負的是往下）、跟隨的快慢（0＝黏著玩家）、看向玩家前方幾公尺、衝刺時視角多幾度
+    f32 camPitch0 = -0.22f, camFollow = 0, camLead = 0, camRushFov = 0;
     bool flashlight = false; f32 flashPower = 30, flashRange = 30, flashSpread = 0.6f; Vec3 flashColor{1.0f, 0.95f, 0.86f};
     // recipe：用來把 "marker" 換成座標；meshes=false：只要規則，不長人物模型（伺服器用）
     bool build(const Json& pack, const WorldRecipe* recipe, std::string* err, bool meshes = true, bool keepCharacters = false);
@@ -63,7 +65,9 @@ struct Game {
     f32 camYaw = 0, camPitch = -0.22f, shake = 0, aimBlend = 0;
     Camera cam;                   // 相對繪圖原點
     f64 camX = 0, camZ = 0; f32 camY = 2;
+    f64 camTX = 0, camTZ = 0; f32 camTY = 0, camGroundY = 0, rushBlend = 0, viewAspect = 1.6f; bool camSnap = true;   // 跟隨用：鏡頭看的那一點（會慢慢追上玩家）
     Hud hud;
+    std::string hudMove;          // 玩家正在出的招式（名字；沒有出招是空的）——平台層拿去顯示招式名
     std::vector<Sfx> sfx;
     Input lastInput;
     int quality = 2;
@@ -92,7 +96,7 @@ struct Game {
         u16 id = 0; u8 arch = 0, clipSeq = 255; bool seen = false, fresh = true;
         Animator anim;
         f64 x = 0, z = 0; f32 y = 0, yaw = 0;
-        f32 fade = 0, dead = 0, hitT = 0;
+        f32 fade = 0, dead = 0, hitT = 0, see = 1;       // see：擋住鏡頭看玩家的視線時淡掉（1＝完全看得到）
         M34 skin[B_COUNT];
         int skip = 0;
         Vec3 trailA[10], trailB[10]; int trailN = 0;

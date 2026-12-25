@@ -232,6 +232,8 @@ bool GameDef::build(const Json& p, const WorldRecipe* recipe, std::string* err, 
     const Json& cm = p["camera"];
     bool sh = sim.arch[playerArch].shooter;
     camMode = cm.str("mode", sh ? "shoulder" : "third"); camDist = cm.f("distance", sh ? 2.7f : 6.5f); camHeight = cm.f("height", sh ? 0.92f : 0.95f); camFov = cm.f("fov", sh ? 68.0f : 60.0f); camSide = cm.f("side", sh ? 0.55f : 0.0f);
+    if (cm.has("pitch")) camPitch0 = -cm.f("pitch", 12.6f) * DEG;
+    camFollow = mclamp(cm.f("follow", 0), 0.0f, 60.0f); camLead = mclamp(cm.f("lead", 0), 0.0f, 3.0f); camRushFov = mclamp(cm.f("rushFov", 0), 0.0f, 30.0f);
     // 手電筒：true，或 {"power": 30, "range": 30, "color": "#fff3e0", "spread": 0.6}
     const Json& fl = p["flashlight"];
     flashlight = fl.isObj() ? fl.boolean("on", true) : p.boolean("flashlight", false);

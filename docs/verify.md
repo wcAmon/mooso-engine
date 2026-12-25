@@ -64,6 +64,7 @@
 
     python3 tools/webtest.py http://127.0.0.1:8080/ --seconds 20 --out shot.png
     python3 tools/webtest.py http://127.0.0.1:8080/ --mobile          # 手機的版面
+    python3 tools/webtest.py http://127.0.0.1:8080/ --no-bot --start  # 在標題畫面停一下再按「開始」
     python3 tools/webtest.py http://127.0.0.1:8080/ --clients 2       # 兩個人連線
     python3 tools/webtest.py http://127.0.0.1:8080/ --fly 60          # 瀏覽器裡的飛越測試
 
@@ -71,6 +72,9 @@
 需要 Chrome；有顯示卡就用顯示卡，`--software` 用軟體繪圖。失敗時結束碼是 1。
 機器上不只一張顯示卡時用 `--gpu 3060` 指定（給名稱的一部分就可以）；沒指定而選到滿載的那一張，
 頁面會顯示「畫面中斷了」（顯示卡記憶體不夠）。`--query q=1` 指定畫質（0–3）。
+
+`--no-bot --start` 檢查的是真人會遇到、自動操作遇不到的事：標題畫面後面的場景是活的（敵人會走過來），
+所以在標題停 `--seconds` 秒之後用真的滑鼠（`--mobile` 時用手指）按「開始」，確認這一局是從頭開始的——滿血、時間從零算。
 
 ## 這些檢查做不到的
 

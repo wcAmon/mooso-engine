@@ -306,6 +306,24 @@ void Build::tuck(int gi, const std::vector<u8>& used) {
 PSkin Build::skirtSkin(Vec3 p) const {
     const Vec3* R = sk.rest;
     f32 hipY = R[B_THIGH_L].y, kneeY = R[B_SHIN_L].y;
+    if (sk.skirtRig) {
+        // 有下襬骨頭：骨盆 → 上節（髖關節以下很快就全部交給它，免得大腿一抬布料落後）→ 膝蓋以下交給下節；
+        // 左右照 x 分、前後照繞著身體的方向分，中間都是平滑過渡
+        const f32 w = msmooth(-0.04f * H, 0.07f * H, hipY - p.y);
+        const f32 lower = msmooth(-0.035f * H, 0.035f * H, kneeY - p.y);
+        // 正中間那一條交給「中間」的骨頭（它跟著比較前面的那條腿），兩邊各自跟自己那條腿。
+        // 控制網格在正面只有一排頂點在正中間，細分之後左右的過渡帶會寬到十幾公分；
+        // 中間有自己的骨頭，往前的那條腿上面的布才不會被另一條腿拖住
+        const f32 cen = 1 - msmooth(0.0f, 0.9f * R[B_THIGH_R].x, mabs(p.x));
+        const f32 sw[3] = {p.x < 0 ? 1 - cen : 0, p.x < 0 ? 0 : 1 - cen, cen};
+        const f32 rx = p.x, rz = p.z - R[B_THIGH_L].z, rl = msqrt(rx * rx + rz * rz);
+        const f32 back = rl > 1e-5f ? msmooth(-0.55f, 0.55f, rz / rl) : 0.5f;
+        PSkinAcc a;
+        a.add(B_HIPS, 1 - w);
+        for (int s = 0; s < 3; s++) for (int b = 0; b < 2; b++) for (int l = 0; l < 2; l++)
+            a.add(Skeleton::skirtBone(s, b, l), w * sw[s] * (b ? back : 1 - back) * (l ? lower : 1 - lower));
+        return a.get();
+    }
     f32 right = msmooth(-0.05f * H, 0.05f * H, p.x);
     f32 hemT = msat((hipY + 0.06f * H - p.y) / (0.22f * H));
     f32 low = msat((kneeY - p.y) / (0.2f * H));
@@ -359,7 +377,8 @@ void Build::skirtExt(Garment& g, const std::vector<u32>& loop, const std::vector
                 }
                 x.p = x.p + rd * push[i];
             }
-            x.s = skinLerp(q.s, skirtSkin(x.p), msmooth(0.0f, 0.4f, t));
+            // 從衣服那一圈的權重過渡到下襬的權重；有下襬骨頭時五、六公分內就換完（上面那一段要跟得上大腿）
+            x.s = skinLerp(q.s, skirtSkin(x.p), sk.skirtRig ? msmooth(0.0f, 0.035f * H, q.p.y - x.p.y) : msmooth(0.0f, 0.4f, t));
             x.src = -1;
             x.a = t; x.b = g.pleat;
             cur[i] = (u32)P.v.size();
@@ -969,6 +988,28 @@ void addCape(Build& B, const Json& j, const RayScene& body) {
         }
     }
     polyPlate(X, rows, Vec3(0, 0, 1), [y0 = ySh, len](Vec3 p) { PSkin s; s.two(B_CHEST, B_BACK, msmooth(0.10f, 0.55f, msat((y0 - p.y) / len))); return s; }, mc, mt, ml, 0.006f * u, 1.5f);
+    // 披風貼著的地方（執行期用來算要掀多高才不會穿進身體）：左右各取下緣一點；下緣比髖關節低的話，臀部的高度再取一點
+    {
+        Skeleton& sk = B.sk;
+        sk.capeN = 0;
+        const f32 hipY = J[B_THIGH_L].y, kneeY = J[B_SHIN_L].y;
+        for (int side = 0; side < 2; side++) {
+            const f32 s = mclamp((side ? 1.0f : -1.0f) * J[B_THIGH_R].x / mmax(shW, 1e-4f), -1.0f, 1.0f);
+            const int i = mclamp((int)((s + 1) * 0.5f * (nu - 1) + 0.5f), 0, nu - 1);
+            const Vec3 hem = rows[nv - 1][i];
+            int bone = B_HIPS;
+            if (hem.y < hipY - 0.03f * H) {
+                const bool low = hem.y < kneeY;
+                bone = sk.skirtRig ? Skeleton::skirtBone(2, 1, low ? 1 : 0) : (side ? B_THIGH_R : B_THIGH_L) + (low ? 1 : 0);      // 有下襬：中間的後片（兩條腿裡比較後面的那一條）
+            }
+            sk.capePt[sk.capeN] = hem; sk.capeBone[sk.capeN++] = (u8)bone;
+            if (hem.y < hipY - 0.08f * H) {
+                int r = 0;
+                for (int k = 1; k < nv; k++) if (mabs(rows[k][i].y - (hipY + 0.02f * H)) < mabs(rows[r][i].y - (hipY + 0.02f * H))) r = k;
+                sk.capePt[sk.capeN] = rows[r][i]; sk.capeBone[sk.capeN++] = B_HIPS;
+            }
+        }
+    }
     // 肩上的扣子
     B.add.bone(B_CHEST).col(j.color("clasp", hexrgb(0xc9a45a))).mat(K_GOLD, 0.35f, 1);
     for (int sx = -1; sx <= 1; sx += 2) B.add.push().move(sx * shW * 0.62f, mlerp(yNeck, ySh, 0.55f) + 0.004f * H, J[B_UARM_R].z - 0.012f * H).ball(0.016f * u, 0.012f * u, 0.016f * u, 8, 5).pop();
@@ -1302,6 +1343,11 @@ bool buildCharacter(const Json& spec, Character& out, std::string* err) {
         if (B.detail == 0) B.fistMat.hard = 62;
     }
     const Json& outfit = spec["outfit"];
+    // 有會垂下來的下襬（長袍、裙子、衣襬、裙甲）就先配好下襬骨頭，後面每一件都用同一組
+    for (size_t i = 0; i < outfit.size(); i++) {
+        const std::string t = outfit[i].str("type", "");
+        if (t == "robe" || t == "skirt" || t == "tunic" || t == "tassets" || outfit[i].has("skirt")) { B.sk.addSkirtRig(); break; }
+    }
     for (size_t i = 0; i < outfit.size(); i++) if (!addPiece(B, outfit[i], err)) return false;
     // 沒有指定下身或上身的衣服時，自動補上貼身的基本布料（放在最裡面）
     bool hasPelvis = false, hasChest = false;

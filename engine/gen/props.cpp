@@ -609,6 +609,7 @@ bool buildProp(const Json& j, Mesh& out, PropInfo* info, std::string* err) {
         return false;
     }
     if (!in.box.valid()) in.box = m.out.bounds();
+    if (j.has("solid")) in.solid = j.boolean("solid", in.solid);       // "solid": false：只是擺著好看，不擋路、不擋子彈（碎石、落葉堆）
     // 場景物件烘一次遮蔽：零件之間的縫、貼地的地方會暗下去（武器拿在手上，不烘）。葉子、草、發光體自己已經給了明暗，不重算
     if (!isWeapon(t) && t != "grass" && !m.out.v.empty()) {
         const Json& ao = j["ao"];

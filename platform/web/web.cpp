@@ -86,6 +86,7 @@ WEXPORT(mooso_frame) void mooso_frame(f32 dt, int w, int h) {
     memcpy(g_stats, stats, sizeof stats);
 }
 WEXPORT(mooso_hud) const f32* mooso_hud() { return g_hud; }
+WEXPORT(mooso_move) const char* mooso_move() { return g_game ? g_game->hudMove.c_str() : ""; }      // 玩家正在出的招式（名字；沒有是空字串）
 WEXPORT(mooso_sfx) const f32* mooso_sfx() { return g_sfx.data(); }       // [幾個, (種類, x, y, z, 強度)…]，位置相對聽者
 WEXPORT(mooso_stats) const f32* mooso_stats() { return g_stats; }
 // 設定：0 畫質級數、1 自動操作、2 重新開始、3 鏡頭朝向（度）、4–6 飛越測試（速度、方向、離地高度）、7 換角色

@@ -49,13 +49,24 @@
 | `ambient` `gi` | 環境光、反射光的強度 |
 | `fog` `fogColor` `fogFalloff` `fogBase` `fogMax` | 霧（0.002 清爽、0.01 很濃） |
 | `cloud` | 雲量 0–1 |
+| `mountains` `mountainColor` | 遠山：畫在天空上的三層稜線（越遠越高、越淡）。`mountains` 是高度，0＝沒有，1＝最高的稜線約在地平線上 15 度；`mountainColor` 是山的顏色。山永遠在最遠處，走不到 |
 | `exposure` `autoExposure` `bloom` `shafts` `saturation` `contrast` `vignette` | 曝光與後製 |
 | `wind` | 風（樹和草擺動） |
 
 `scatter`（自動撒在地上的東西）：`prop`（道具的規格，或 `models` 裡的名字）、`density`（每平方公尺幾個）、
 `clump`（成群的大小，公尺；0＝平均）、`scale` `[最小, 最大]`、`slopeMax`（太陡不長）、`above`／`below`（高度範圍）、
 `variants`（同一條規則換幾種長相：樹、松樹、石頭預設 3 種，其他 1 種）、
-`spacing`（0–0.6，兩個之間至少隔多遠，以平均間距為單位；預設 0.57，不會兩棵樹長在一起；0＝完全隨機）。
+`spacing`（0–0.6，兩個之間至少隔多遠，以平均間距為單位；預設 0.57，不會兩棵樹長在一起；0＝完全隨機）、
+`class`（畫到多遠：0＝110 公尺、1＝300、2＝800；不寫就照道具的種類決定）。
+
+整平的地方（`flatten`、營地、戰場）預設**不撒東西**，因為那裡通常是要走、要打的。
+草、碎石這種不擋路的地面植被加 `"onFlat": true` 就會連整平的地方一起長（室內照樣不長）：
+
+    {"prop": {"type": "grass", "size": 0.34}, "density": 0.45, "clump": 11, "onFlat": true},
+    {"prop": {"type": "rock", "size": 0.22, "solid": false}, "density": 0.035, "scale": [0.4, 1.3], "onFlat": true, "class": 0}
+
+`"solid": false` 讓石頭變成純裝飾（不擋路、不擋子彈），見 `prop`。密度的參考：戰場上的草 0.3–0.6，碎石 0.02–0.05；
+一塊 64 公尺見方的地在 0.5 的密度下是兩千叢，同一種東西是一次畫完的，量得到的成本很小。
 
 ## regions：把分區放到地圖上
 

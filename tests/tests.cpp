@@ -148,6 +148,13 @@ static void testMusou(const std::string& path) {
     GameDef def;
     CHECK(def.build(pack, &recipe, &err, false), "%s", err.c_str());
     CHECK(def.heroes.size() == 5, "應該有五位可以選的武將，實際 %zu", def.heroes.size());
+    CHECK(def.camFollow == 9 && mabs(def.camPitch0 + 19 * DEG) < 1e-4f && def.camLead == 0.5f && def.camRushFov == 7, "鏡頭設定（pitch／follow／lead／rushFov）沒有讀進來（follow %.1f、pitch %.3f）", def.camFollow, def.camPitch0);
+    {   // 戰場裡要有草：出生點那一塊地上，整平範圍內的草
+        NodeData nd; recipe.generate(0, 0, 0, nd);
+        int grass = 0;
+        for (auto& in : nd.inst) if (recipe.props[in.prop].str("type", "") == "grass" && in.x < 28 && in.z < 28) grass++;
+        CHECK(grass > 150, "戰場裡的草太少（%d 叢）", grass);
+    }
     auto join = [](const std::vector<std::string>& v) { std::string o; for (auto& x : v) { if (!o.empty()) o += " "; o += x; } return o; };
     for (int hi : def.heroes) {
         const SimArch& a = def.sim.arch[hi];
@@ -462,6 +469,37 @@ static void testArenaWet() {
     CHECK(!rb.load(bad, &e2) && e2.find("lava") != std::string::npos, "不認得的 groundKind 應該報錯：%s", e2.c_str());
 }
 
+static void testGroundCover() {
+    printf("[整平的地方的草、不擋路的道具、遠山]\n");
+    std::string err;
+    Json j = Json::parse(R"({"seed": 7, "extent": 512, "chunk": 64, "levels": 3, "terrain": {"amplitude": 0},
+        "zones": [{"name": "a", "env": {"mountains": 1.2, "mountainColor": "#8080a0"},
+                   "scatter": [{"prop": {"type": "grass"}, "density": 0.3, "onFlat": true},
+                               {"prop": {"type": "bush"}, "density": 0.3},
+                               {"prop": {"type": "rock", "size": 0.2, "solid": false}, "density": 0.05, "onFlat": true, "variants": 1}]}],
+        "flatten": [{"at": [0, 0], "radius": 40}],
+        "structures": [{"type": "rooms", "at": [20, 20], "grid": ["####", "#..#", "####"], "cell": 3}]})", &err);
+    WorldRecipe r;
+    CHECK(err.empty() && r.load(j, &err), "%s", err.c_str());
+    NodeData d; r.generate(0, 0, 0, d);
+    int grassFlat = 0, bushFlat = 0, bushOut = 0, grassRoom = 0, pebble = 0;
+    for (auto& in : d.inst) {
+        std::string t = r.props[in.prop].str("type", "");
+        f32 dist = msqrt(in.x * in.x + in.z * in.z);
+        bool room = in.x > 13 && in.x < 27 && in.z > 14.5f && in.z < 25.5f;
+        if (t == "grass") { if (room) grassRoom++; else if (dist < 38) grassFlat++; }
+        if (t == "bush") { if (dist < 40) bushFlat++; else if (dist > 46) bushOut++; }
+        if (t == "rock" && dist < 38 && !room) pebble++;
+    }
+    CHECK(grassFlat > 100 && pebble > 10, "onFlat 的草與碎石應該長在整平的地方：草 %d、碎石 %d", grassFlat, pebble);
+    CHECK(bushFlat == 0 && bushOut > 20, "沒寫 onFlat 的灌木不該長在整平的地方（%d），外面要有（%d）", bushFlat, bushOut);
+    CHECK(grassRoom == 0, "室內不該長草（%d）", grassRoom);
+    Mesh m; PropInfo a, b; std::string e2;
+    Json soft = Json::parse(R"({"type": "rock", "size": 0.2, "solid": false})", &e2), hard = Json::parse(R"({"type": "rock", "size": 0.2})", &e2);
+    CHECK(buildProp(soft, m, &a, &e2) && buildProp(hard, m, &b, &e2) && !a.solid && b.solid, "\"solid\": false 的石頭不該擋路（%d／%d）", (int)a.solid, (int)b.solid);
+    CHECK(mabs(r.zones[0].env.mountains - 1.2f) < 1e-5f && r.zones[0].env.mountainColor.z > r.zones[0].env.mountainColor.x, "env 的 mountains／mountainColor 沒有讀進來");
+}
+
 static void testScatter() {
     printf("[世界的散佈與具名物件]\n");
     std::string err;
@@ -511,6 +549,142 @@ static void testScatter() {
 }
 
 // 人形：機關人（三種樣式）、骷髏，以及人類體型加上角、獠牙、尖耳
+// 蒙皮之後的頂點位置
+static Vec3 skinnedPos(const Vtx& v, const M34* skin) {
+    Vec3 p(0);
+    for (int k = 0; k < 4; k++) if (v.w[k]) p = p + skin[v.j[k]].pt(v.p) * (v.w[k] / 255.0f);
+    return p * (255.0f / (f32)(v.w[0] + v.w[1] + v.w[2] + v.w[3]));
+}
+
+// 下襬骨頭與披風：布料被腿推著走，不黏在腿上、也不讓腿穿出來
+static void testCloth() {
+    printf("[下襬與披風]\n");
+    auto build = [](const char* text, Character& c) { std::string e; Json j = Json::parse(text, &e); return e.empty() && buildCharacter(j, c, &e); };
+    Character c, plain;
+    bool ok = build(R"({"detail": 1, "body": {"height": 1.78}, "outfit": [{"type": "robe", "color": "#ffffff", "length": 0.8}, {"type": "pants", "color": "#202020"}, {"type": "cape", "color": "#ff0000", "lining": "#ff0000", "length": 0.5}]})", c);
+    CHECK(ok, "穿長袍和披風的人物建不出來");
+    if (!ok) return;
+    const Skeleton& sk = c.sk;
+    CHECK(sk.skirtRig && sk.auxUsed == 12, "長袍沒有配下襬骨頭（用了 %d 根附屬骨頭）", sk.auxUsed);
+    CHECK(sk.capeN >= 2, "披風沒有記下貼著身體的取樣點（%d 個）", sk.capeN);
+    CHECK(build(R"({"outfit": [{"type": "shirt"}, {"type": "pants"}]})", plain) && !plain.sk.skirtRig && plain.sk.auxUsed == 0 && plain.sk.capeN == 0, "沒有下襬、披風的人物不該占附屬骨頭");
+    const f32 H = sk.height, hipX = sk.rest[B_THIGH_R].x, hipZ = sk.rest[B_THIGH_L].z, kneeY = sk.rest[B_SHIN_L].y;
+    auto white = [](const Vtx& v) { return v.c.r > 215 && v.c.g > 215 && v.c.b > 215; };
+    auto red = [](const Vtx& v) { return v.c.r > 200 && v.c.g < 70 && v.c.b < 70; };
+    // 長袍在膝蓋高度的四個區塊：左前、左後、右前、右後
+    auto zone = [&](const Vtx& v, int right, int back) {
+        return white(v) && mabs(v.p.y - kneeY) < 0.05f * H && mabs(mabs(v.p.x) - hipX) < 0.05f && (v.p.x > 0) == (right != 0) && (back ? v.p.z > hipZ + 0.06f : v.p.z < hipZ - 0.06f);
+    };
+    M34 skin[B_COUNT];
+    Pose rest;
+    poseRest(sk, rest);
+    // 綁定姿勢：什麼都不動
+    {
+        poseSkin(sk, rest, skin);
+        f32 worst = 0;
+        for (auto& v : c.mesh.v) worst = mmax(worst, len(skinnedPos(v, skin) - v.p));
+        CHECK(worst < 2e-3f, "綁定姿勢下有頂點被移動了 %.4f m", worst);
+    }
+    // 左腿往前抬 60°：左前的布跟著往前、蓋在膝蓋前面；後片和右邊留在原地
+    {
+        Pose p = rest;
+        for (int b = B_THIGH_L; b <= B_TOE_L; b++) p.rot[b] = qx(60 * DEG);
+        poseSkin(sk, p, skin);
+        Vec3 j[B_COUNT];
+        poseJoints(sk, p, j);
+        // 布離腿的軸線多遠（往腿的正面量）：整條腿是剛性地轉 60°，布跟得上的話這個距離和綁定姿勢一樣
+        const Vec3 front = rot(qx(60 * DEG), Vec3(0, 0, -1));
+        int n[4] = {0, 0, 0, 0};
+        f32 lag = 0, backMove = 0, rightBackMove = 0, rightFrontBack = 0;
+        for (auto& v : c.mesh.v) {
+            Vec3 q = skinnedPos(v, skin);
+            if (zone(v, 0, 0)) { n[0]++; lag = mmax(lag, dot(v.p - sk.rest[B_THIGH_L], Vec3(0, 0, -1)) - dot(q - j[B_THIGH_L], front)); }
+            if (zone(v, 0, 1)) { n[1]++; backMove = mmax(backMove, len(q - v.p)); }
+            if (zone(v, 1, 1)) { n[2]++; rightBackMove = mmax(rightBackMove, len(q - v.p)); }
+            if (zone(v, 1, 0)) { n[3]++; rightFrontBack = mmax(rightFrontBack, q.z - v.p.z); }
+        }
+        CHECK(n[0] > 2 && n[1] > 2 && n[2] > 2 && n[3] > 2, "長袍在膝蓋高度找不到足夠的頂點（%d／%d／%d／%d）", n[0], n[1], n[2], n[3]);
+        CHECK(j[B_SHIN_L].z < hipZ - 0.3f, "測試的姿勢不對：膝蓋沒有往前（z %.2f）", j[B_SHIN_L].z);
+        CHECK(lag < 0.025f, "抬腿 60° 時腿前面的布落後了 %.3f m（腿會穿出來）", lag);
+        CHECK(backMove < 0.03f, "抬腿時後片跟著動了 %.3f m（應該垂著）", backMove);
+        CHECK(rightBackMove < 0.03f, "抬左腿時右後方的布動了 %.3f m", rightBackMove);
+        CHECK(rightFrontBack < 0.01f, "抬左腿時右前方的布往後退了 %.3f m（只能被中間的布往前帶）", rightFrontBack);
+    }
+    // 左腿往後擺 40°：左後的布被推到後面，前片垂著
+    {
+        Pose p = rest;
+        for (int b = B_THIGH_L; b <= B_TOE_L; b++) p.rot[b] = qx(-40 * DEG);
+        poseSkin(sk, p, skin);
+        Vec3 j[B_COUNT];
+        poseJoints(sk, p, j);
+        const Vec3 behind = rot(qx(-40 * DEG), Vec3(0, 0, 1));
+        f32 lag = 0, frontMove = 0;
+        for (auto& v : c.mesh.v) {
+            Vec3 q = skinnedPos(v, skin);
+            if (zone(v, 0, 1)) lag = mmax(lag, dot(v.p - sk.rest[B_THIGH_L], Vec3(0, 0, 1)) - dot(q - j[B_THIGH_L], behind));
+            if (zone(v, 0, 0)) frontMove = mmax(frontMove, len(q - v.p));
+        }
+        CHECK(lag < 0.025f, "腿往後擺 40° 時腿後面的布落後了 %.3f m", lag);
+        CHECK(frontMove < 0.03f, "腿往後擺時前片跟著動了 %.3f m（應該垂著）", frontMove);
+    }
+    // 披風：動作要它掀 30° → 下緣往後（z 變大）、往上，不是轉進身體裡
+    auto capeLift = [&](const Pose& p0) {
+        Pose p = p0;
+        poseSkirt(sk, p);
+        poseCape(sk, p);
+        Quat rel = norm(conj(p.rot[B_CHEST]) * p.rot[B_BACK]);
+        return -mwrapPi(2 * matan2(rel.x, rel.w)) / DEG;
+    };
+    {
+        Pose p = rest;
+        p.rot[B_BACK] = qx(-30 * DEG);
+        poseSkin(sk, p, skin);
+        f32 yLow = 1e9f;
+        for (auto& v : c.mesh.v) if (red(v)) yLow = mmin(yLow, v.p.y);
+        f32 dz = 1e9f, dy = 1e9f;
+        int n = 0;
+        for (auto& v : c.mesh.v) if (red(v) && v.p.y < yLow + 0.04f) { Vec3 q = skinnedPos(v, skin); dz = mmin(dz, q.z - v.p.z); dy = mmin(dy, q.y - v.p.y); n++; }
+        CHECK(n > 3 && dz > 0.25f && dy > 0.02f, "披風掀 30° 時下緣往後 %.3f m、往上 %.3f m（%d 個頂點）", dz, dy, n);
+        CHECK(mabs(capeLift(p) - 30) < 1.5f, "站直時披風應該照動作給的掀 30°，實際 %.1f°", capeLift(p));
+    }
+    // 整個人前傾 30°：披風已經跟著背斜了 30°，動作要的 30° 不再多掀；要 50° 才多掀 20°
+    {
+        Pose p = rest, q;
+        for (int b = 0; b < B_COUNT; b++) p.rot[b] = qx(-30 * DEG);
+        q = p;
+        p.rot[B_BACK] = norm(p.rot[B_CHEST] * qx(-30 * DEG));
+        q.rot[B_BACK] = norm(q.rot[B_CHEST] * qx(-50 * DEG));
+        CHECK(mabs(capeLift(p)) < 1.5f, "前傾 30° 時披風多掀了 %.1f°", capeLift(p));
+        CHECK(mabs(capeLift(q) - 20) < 1.5f, "前傾 30°、要掀 50° 時實際多掀 %.1f°（應該 20°）", capeLift(q));
+    }
+    // 骨盆和腿往後擺 25°（上身不動）：披風要被臀部和下襬頂起來，下緣不能在它們前面
+    {
+        Pose p = rest;
+        p.rot[B_HIPS] = qx(-25 * DEG);
+        for (int b = B_THIGH_L; b <= B_TOE_R; b++) p.rot[b] = qx(-25 * DEG);
+        f32 lift = capeLift(p);
+        CHECK(lift > 6 && lift < 60, "骨盆往後時披風掀了 %.1f°", lift);
+        poseSkirt(sk, p);
+        poseCape(sk, p);
+        Vec3 j[B_COUNT];
+        poseJoints(sk, p, j);
+        bool clear = true;
+        f32 gap = 1e9f;
+        for (int i = 0; i < sk.capeN; i++) {
+            int b = sk.capeBone[i];
+            Vec3 body = j[b] + rot(p.rot[b], sk.capePt[i] - sk.rest[b]);                       // 身體上那一點現在在哪
+            Vec3 cape = j[B_BACK] + rot(p.rot[B_BACK], sk.capePt[i] - sk.rest[B_BACK]);        // 披風上對應的點現在在哪
+            Vec3 axis = norm(cape - j[B_BACK]);
+            Vec3 outward = norm(cross(Vec3(1, 0, 0), axis));                                   // 披風面朝外的方向
+            if (outward.z < 0) outward = outward * -1.0f;
+            f32 g = dot(cape - body, outward);
+            gap = mmin(gap, g);
+            if (g < -0.01f) clear = false;
+        }
+        CHECK(clear, "披風穿進身體 %.3f m", -gap);
+    }
+}
+
 static void testHumanoid() {
     printf("[人形]\n");
     auto build = [](const std::string& text, Character& c, std::string* err = nullptr) {
@@ -585,6 +759,8 @@ int main(int argc, char** argv) {
     testModeling();
     testScatter();
     testArenaWet();
+    testGroundCover();
+    testCloth();
     testHumanoid();
     testGame(dir + "/action/game.json", "action", 1800);
     testGame(dir + "/shooter/game.json", "shooter", 1800);
