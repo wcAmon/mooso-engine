@@ -21,7 +21,7 @@ option(MOOSO_STATIC_SERVER "把 mooso-server 靜態連結" ON)
 # 不碰繪圖的部分：生成（人物、道具、動作、世界）、規則、網路、後端
 add_library(mooso_core STATIC
   engine/core/json.cpp engine/core/png.cpp
-  engine/gen/mesh.cpp engine/gen/skeleton.cpp engine/gen/props.cpp engine/gen/body.cpp
+  engine/gen/mesh.cpp engine/gen/skeleton.cpp engine/gen/poly.cpp engine/gen/props.cpp engine/gen/body.cpp
   engine/anim/rig.cpp engine/anim/motion.cpp engine/anim/library.cpp engine/anim/animator.cpp
   engine/world/recipe.cpp engine/world/solids.cpp
   engine/sim/sim.cpp

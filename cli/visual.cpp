@@ -65,7 +65,7 @@ u16 buttons(const Json& j) {
 // ---------------------------------------------------------------- character
 int cmdCharacter(const Args& a) {
     if (a.pos.size() < 3) {
-        printf("用法：mooso character <game.json|人物規格.json> <人物名字> <out.png> [--view full|face] [--tier 0-3] [--size 2000x1000]\n"
+        printf("用法：mooso character <game.json|人物規格.json> <人物名字> <out.png> [--view full|face] [--tier 0-3] [--size 2000x1000] [--obj out.obj [--lod mid|far]]\n"
                "  把一位人物畫成五個角度（正面、斜前、側面、背面、低面數版本），並印出三角形數與生成時間。\n"
                "  第一個參數如果是單獨一份人物規格（不是遊戲包），人物名字隨便填。\n");
         return 1;
@@ -85,6 +85,16 @@ int cmdCharacter(const Args& a) {
     double t0 = nowMs();
     if (!buildCharacter(*spec, ch, &err)) { printf("錯誤（人物）：%s\n", err.c_str()); return 1; }
     double buildMs = nowMs() - t0;
+    if (a.has("obj")) {      // 把網格存成 OBJ（頂點帶顏色），不用顯示卡也能檢查形狀
+        std::string path = a.get("obj", "");
+        FILE* f = fopen(path.c_str(), "wb");
+        if (!f) { printf("錯誤：寫不進 %s\n", path.c_str()); return 1; }
+        const Mesh& m = a.get("lod", "") == "far" ? ch.far : a.get("lod", "") == "mid" ? ch.lod : ch.mesh;
+        for (auto& v : m.v) fprintf(f, "v %.5f %.5f %.5f %.3f %.3f %.3f\n", v.p.x, v.p.y, v.p.z, v.c.r / 255.0f, v.c.g / 255.0f, v.c.b / 255.0f);
+        for (size_t i = 0; i + 2 < m.idx.size(); i += 3) fprintf(f, "f %u %u %u\n", m.idx[i] + 1, m.idx[i + 1] + 1, m.idx[i + 2] + 1);
+        fclose(f);
+        printf("網格：%s（%zu 個頂點、%zu 個三角形）\n", path.c_str(), m.v.size(), m.tris());
+    }
     if (!gpuUp(a)) return 1;
     Gfx g; if (!g.init(a.geti("tier", 3))) { printf("錯誤：繪圖初始化失敗\n"); return 1; }
     int W = 2000, H = 1000; parseSize(a, W, H);

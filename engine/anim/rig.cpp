@@ -88,17 +88,21 @@ void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out) {
     Quat hipsQ = norm(yawQ(rp[RP_HIP_YAW]) * pitchQ(-rp[RP_HIP_PITCH]) * rollQ(rp[RP_HIP_ROLL]));
     q[B_HIPS] = hipsQ;
     // 脊椎：扭轉與前傾分給兩節
-    Quat spineQ = norm(hipsQ * yawQ(rp[RP_TWIST] * 0.4f) * pitchQ(-rp[RP_LEAN] * 0.45f) * rollQ(rp[RP_SIDE] * 0.45f));
+    Quat spineQ = norm(hipsQ * yawQ(rp[RP_TWIST] * 0.3f) * pitchQ(-rp[RP_LEAN] * 0.33f) * rollQ(rp[RP_SIDE] * 0.33f));
+    Quat spine2Q = norm(hipsQ * yawQ(rp[RP_TWIST] * 0.65f) * pitchQ(-rp[RP_LEAN] * 0.68f) * rollQ(rp[RP_SIDE] * 0.68f));
     Quat chestQ = norm(hipsQ * yawQ(rp[RP_TWIST]) * pitchQ(-rp[RP_LEAN]) * rollQ(rp[RP_SIDE]));
     q[B_SPINE] = spineQ;
+    q[B_SPINE2] = spine2Q;
     q[B_CHEST] = chestQ;
     Quat lookQ = norm(yawQ(rp[RP_LOOK_YAW]) * pitchQ(rp[RP_LOOK_PITCH]));
     q[B_HEAD] = slerp(chestQ, lookQ, 0.8f);
     q[B_NECK] = slerp(chestQ, q[B_HEAD], 0.5f);
     q[B_CLAV_L] = q[B_CLAV_R] = chestQ;
     q[B_BACK] = norm(chestQ * pitchQ(rp[RP_CAPE]));
+    for (int b = B_AUX0; b < B_COUNT; b++) q[b] = sk.parent[b] >= 0 ? q[sk.parent[b]] : chestQ;      // 附屬骨頭先跟著父骨頭；會擺動的由執行期另外算
     Vec3 spineJ = out.hips + rot(hipsQ, R[B_SPINE] - R[B_HIPS]);
-    Vec3 chestJ = spineJ + rot(spineQ, R[B_CHEST] - R[B_SPINE]);
+    Vec3 spine2J = spineJ + rot(spineQ, R[B_SPINE2] - R[B_SPINE]);
+    Vec3 chestJ = spine2J + rot(spine2Q, R[B_CHEST] - R[B_SPINE2]);
 
     // 手臂
     const f32 armLen = sk.upperArm + sk.foreArm;
@@ -169,8 +173,13 @@ void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out) {
         Vec3 axis = norm(wrist - shoulder[s]);
         Vec3 pole = rot(qaxis(axis, a[3] * DEG * sx), pole0);
         Vec3 target = wrist;
-        Vec3 elbow = twoBone(shoulder[s], target, sk.upperArm, sk.foreArm, pole);
-        Vec3 d1 = norm(elbow - shoulder[s]), d2 = norm(target - elbow);
+        // 鎖骨跟著手臂抬高一點；肩關節的位置要用轉過的鎖骨算，手才會準確落在目標上
+        int cl = s ? B_CLAV_R : B_CLAV_L;
+        f32 lift = msat(axis.y * 0.5f + 0.1f);
+        q[cl] = norm(chestQ * qz(sx * lift * 0.35f));
+        Vec3 sh = chestJ + rot(chestQ, R[cl] - R[B_CHEST]) + rot(q[cl], R[ua] - R[cl]);
+        Vec3 elbow = twoBone(sh, target, sk.upperArm, sk.foreArm, pole);
+        Vec3 d1 = norm(elbow - sh), d2 = norm(target - elbow);
         Vec3 n = cross(d1, d2);
         if (len2(n) < 1e-6f) n = cross(d1, pole);
         n = norm(n);
@@ -178,9 +187,6 @@ void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out) {
         q[fa] = frameTo(sk.armDir[s], sk.armHinge[s], d2, n);
         q[ha] = handSet[s] ? handQ[s] : norm(qaxis(d2, a[4] * DEG * sx) * q[fa]);
         q[pb] = q[ha];
-        // 鎖骨跟著手臂抬高一點
-        f32 lift = msat(d1.y * 0.5f + 0.1f);
-        q[s ? B_CLAV_R : B_CLAV_L] = norm(chestQ * qz(sx * lift * 0.35f));
     }
     // 腿
     for (int s = 0; s < 2; s++) {
@@ -196,11 +202,12 @@ void rigSolve(const Skeleton& sk, const RigPose& rp, Pose& out) {
         Vec3 n = cross(d1, d2);
         if (len2(n) < 1e-6f) n = cross(d1, pole) * -1.0f;
         n = norm(n);
-        q[th] = frameTo(Vec3(0, -1, 0), Vec3(-1, 0, 0), d1, n);
-        q[sn] = frameTo(Vec3(0, -1, 0), Vec3(-1, 0, 0), d2, n);
+        q[th] = frameTo(sk.legDir[s][0], Vec3(-1, 0, 0), d1, n);
+        q[sn] = frameTo(sk.legDir[s][1], Vec3(-1, 0, 0), d2, n);
         q[ft] = footQ;
         q[to] = norm(yawQ(l[3]) * pitchQ(mmin(-l[4] * 0.3f, 0.0f)));
     }
+    poseTwist(sk, out);
 }
 
 }  // namespace mo
