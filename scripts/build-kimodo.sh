@@ -1,9 +1,9 @@
 #!/bin/sh
 # 建置 mooso-kimodo（動作鍛造用的工作程式）。它連結已經建好的 kimodo.cpp，不會改動它。
-#   用法：scripts/build-kimodo.sh [kimodo.cpp 的路徑]      （或設定 KIMODO_DIR；預設 ~/projects/kimodo/kimodo.cpp）
+#   用法：scripts/build-kimodo.sh [kimodo.cpp 的路徑]      （或設定 KIMODO_DIR；預設 ~/projects/media-engine/kimodo/kimodo.cpp）
 # 需要：g++ 14 以上（C++23）、kimodo.cpp 已經用它自己的方式建好（build/release 底下有 ggml 的函式庫）。
 set -e
-K=${1:-${KIMODO_DIR:-$HOME/projects/kimodo/kimodo.cpp}}
+K=${1:-${KIMODO_DIR:-$HOME/projects/media-engine/kimodo/kimodo.cpp}}
 R=$(cd "$(dirname "$0")/.." && pwd)
 G=$K/build/release/ggml/src
 if [ ! -f "$K/src/denoiser.cpp" ] || [ ! -d "$G" ]; then echo "找不到建好的 kimodo.cpp：$K（請先照它的說明建置，或把路徑當參數傳進來）"; exit 1; fi

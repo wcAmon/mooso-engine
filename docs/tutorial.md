@@ -157,7 +157,7 @@
 到這裡為止動作都是程序化的：出手的時間、武器的路線、位移都對，但身體比較僵。
 有顯示卡和 Kimodo 的機器可以多做一步：
 
-    scripts/build-kimodo.sh ~/projects/kimodo/kimodo.cpp         # 只要做一次：建置工作程式
+    scripts/build-kimodo.sh ~/projects/media-engine/kimodo/kimodo.cpp         # 只要做一次：建置工作程式
     build/mooso forge mygame/game.json --list                    # 先看會做哪些、送給模型的描述
     build/mooso forge mygame/game.json --gpu 1                   # 鍛造；結果寫到 mygame/forge.json
     build/mooso motion mygame/game.json general light1 /tmp/l1.png   # 之後看到的就是鍛造過的（加 --proc 看原本的）

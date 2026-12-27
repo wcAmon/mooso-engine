@@ -209,7 +209,7 @@ int cmdForge(const Args& a) {
 
     // ── 工作程式與模型檔
     const char* home = getenv("HOME");
-    std::string kdir = a.get("kimodo", getenv("KIMODO_DIR") ? getenv("KIMODO_DIR") : std::string(home ? home : ".") + "/projects/kimodo/kimodo.cpp");
+    std::string kdir = a.get("kimodo", getenv("KIMODO_DIR") ? getenv("KIMODO_DIR") : std::string(home ? home : ".") + "/projects/media-engine/kimodo/kimodo.cpp");
     std::string model = a.get("model", kdir + "/models/kimodo-soma-rp-v1.1-f32.gguf"), text = a.get("text-model", kdir + "/Llama-3-Kimodo-Q8_0.gguf");
     std::string worker = a.get("worker", "");
     if (worker.empty()) {
