@@ -118,3 +118,7 @@ HDR 線性流程：二到四層陽光陰影（依畫質）、聚光燈陰影、�
   但 `engine/anim/kimodo.cpp` 裡有一份 SOMA 骨架的關節表（名稱、父子關係、長度，經 [kimodo.cpp](https://github.com/localai-org/kimodo.cpp)
   取自 [NVIDIA Kimodo](https://github.com/nv-tlabs/kimodo)，Apache-2.0，改寫成 C++ 陣列；授權文字在 `third_party/kimodo/`），重定向要用。
   `examples/musou` 的 `forge.json` 是用 Kimodo-SOMA-RP-v1.1 生成的結果（NVIDIA Open Model License；NVIDIA 不主張生成結果的所有權）。
+
+## 授權
+
+Copyright 2026 wcAmon。以 [Apache License 2.0](LICENSE) 授權；`third_party/` 與「出處」列出的第三方內容依各自的授權。
