@@ -115,5 +115,6 @@ HDR 線性流程：二到四層陽光陰影（依畫質）、聚光燈陰影、�
 - 人物樣板的比例取自作者自己的低面數人偶套件；物件的基本形狀沿用自己的音樂遊戲 Rotation Notes 的做法。
 - 網格修改器、細分、減面（Garland–Heckbert）、樹（Weber–Penn）是照公開的演算法與 Blender 4.5–5.3 的文件重寫的，沒有用到 Blender 的程式碼。
 - Kimodo 與 SOMA 骨架是 NVIDIA 的。`tools/kimodo` 連結 kimodo.cpp 來取樣；引擎本體不包含 Kimodo 的程式與模型檔，
-  但 `engine/anim/kimodo.cpp` 裡有一份 SOMA 骨架的關節表（名稱、父子關係、長度，出自 kimodo.cpp），重定向要用。
-  `examples/musou` 招式的英文描述與 `forge.json` 是用它生成的結果。公開這個 repo 之前請先確認這些的授權。
+  但 `engine/anim/kimodo.cpp` 裡有一份 SOMA 骨架的關節表（名稱、父子關係、長度，經 [kimodo.cpp](https://github.com/localai-org/kimodo.cpp)
+  取自 [NVIDIA Kimodo](https://github.com/nv-tlabs/kimodo)，Apache-2.0，改寫成 C++ 陣列；授權文字在 `third_party/kimodo/`），重定向要用。
+  `examples/musou` 的 `forge.json` 是用 Kimodo-SOMA-RP-v1.1 生成的結果（NVIDIA Open Model License；NVIDIA 不主張生成結果的所有權）。
